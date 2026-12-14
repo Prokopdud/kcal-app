@@ -1,0 +1,56 @@
+/* Fitko design system. Fitko ho používá teď, zbytek appky si nechává
+   svoje barvy v styles.css. Přepínač je data-theme na #screen-fitko. */
+:root {
+  --fk-bg: #0b0d10;
+  --fk-surface: #14181d;
+  --fk-surface-2: #1c2128;
+  --fk-ink: #f4f6f8;
+  --fk-muted: #8b95a3;
+  --fk-line: #252c35;
+  --fk-accent: #c6ff4a;
+  --fk-on-accent: #0b0d10;
+  --fk-accent-soft: #1e2a12;
+  --fk-pr: #ffb547;
+  --fk-pr-soft: #2e2413;
+  --fk-good: #3ddc97;
+  --fk-sleep: #9b8cff;
+  --fk-blue: #4da3ff;
+  --fk-radius: 20px;
+  --fk-font: Inter, "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#screen-fitko[data-theme="light"] {
+  --fk-bg: #f5f6f8;
+  --fk-surface: #ffffff;
+  --fk-surface-2: #eef0f3;
+  --fk-ink: #0e1116;
+  --fk-muted: #5e6875;
+  --fk-line: #e1e5ea;
+  --fk-accent: #5e8f00;
+  --fk-on-accent: #ffffff;
+  --fk-accent-soft: #eaf6cf;
+  --fk-pr: #c77800;
+  --fk-pr-soft: #fff1d6;
+  --fk-good: #12946a;
+  --fk-sleep: #6c5ce7;
+  --fk-blue: #1f7ae0;
+}
+
+@media (prefers-color-scheme: light) {
+  #screen-fitko[data-theme="system"] {
+    --fk-bg: #f5f6f8;
+    --fk-surface: #ffffff;
+    --fk-surface-2: #eef0f3;
+    --fk-ink: #0e1116;
+    --fk-muted: #5e6875;
+    --fk-line: #e1e5ea;
+    --fk-accent: #5e8f00;
+    --fk-on-accent: #ffffff;
+    --fk-accent-soft: #eaf6cf;
+    --fk-pr: #c77800;
+    --fk-pr-soft: #fff1d6;
+    --fk-good: #12946a;
+    --fk-sleep: #6c5ce7;
+    --fk-blue: #1f7ae0;
+  }
+}

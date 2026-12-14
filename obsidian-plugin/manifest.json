@@ -1,0 +1,9 @@
+{
+  "id": "prokop-sync",
+  "name": "Prokop Sync",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Posílá spánek a denní hodnoty z denních poznámek do kcal appky. Jen veřejný klíč Supabase.",
+  "author": "Prokop",
+  "isDesktopOnly": false
+}
