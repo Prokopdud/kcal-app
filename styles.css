@@ -505,25 +505,106 @@ body {
   color: #fff;
 }
 .meal-chips button.active { background: var(--green); color: var(--green-ink); }
-.gram-step { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 6px 0 10px; }
-.gram-step > button {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+.amount-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.unit-toggle {
+  min-width: 0;
+  min-height: 58px;
   background: var(--card-2);
-  font-size: 28px;
+  border-radius: 16px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  font-weight: 750;
+  font-size: 15px;
+  line-height: 1.25;
 }
-.gram-field { display: flex; align-items: baseline; gap: 4px; }
-.gram-field input {
-  width: 120px;
-  font-size: 40px;
-  font-weight: 800;
-  text-align: center;
+.unit-toggle-label { flex: 1; min-width: 0; }
+.unit-toggle .chev { margin-left: 0; flex: none; }
+.unit-toggle[aria-expanded="true"] { color: var(--green); }
+.unit-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); stroke: var(--green); }
+.unit-menu {
+  background: var(--card-2);
+  border-radius: 16px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+.unit-menu[hidden] { display: none; }
+.unit-option {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-weight: 700;
+  font-size: 15px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+}
+.unit-option:first-child { border-top: 0; }
+.unit-option[aria-selected="true"] { color: var(--green); }
+.count-box {
+  background: var(--card-2);
+  border-radius: 16px;
+  min-width: 132px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.count-lbl {
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--muted);
+  line-height: 1;
+}
+.count-step { display: flex; align-items: center; }
+.count-step button {
+  width: 36px;
+  height: 40px;
+  font-size: 22px;
+  font-weight: 650;
+  color: var(--green);
+}
+.count-step input {
+  width: 58px;
   background: transparent;
+  border-radius: 0;
   padding: 0;
-  letter-spacing: -0.04em;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
 }
-.gram-field span { color: var(--muted); font-weight: 750; }
+.amount-total {
+  text-align: center;
+  margin: 12px 0 2px;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 14px;
+}
+.amount-total strong {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.unit-toggle:focus-visible,
+.unit-option:focus-visible,
+.count-step button:focus-visible,
+.count-step input:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
 .pack-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .pack-btn {
   background: var(--card-2);
