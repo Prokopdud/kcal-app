@@ -3,6 +3,7 @@
   const IMPORT_FLAG = 'kcal-app-import-done-v1';
   const UI_KEY = 'kcal-app-ui-v1';
   const ACT_KEY = 'kcal-app-activities-v1';
+  const AMOUNT_KEY = 'kcal-app-amount-v1';
   const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko'];
   const WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
   const SALT_GOAL = 5;
@@ -1606,6 +1607,83 @@
     ).join('');
   }
 
+  function foodMemoryId(food) {
+    if (!food) return '';
+    if (food.legacyId) return String(food.legacyId);
+    if (food.id && !String(food.id).startsWith('db:')) return String(food.id);
+    if (food.barcode) return 'bc:' + food.barcode;
+    if (food.dbId != null) return 'db:' + food.dbId;
+    return '';
+  }
+
+  function readAmountMemory(food) {
+    const id = foodMemoryId(food);
+    if (!id) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem(AMOUNT_KEY) || '{}');
+      const row = all[id];
+      if (!row || typeof row !== 'object') return null;
+      const count = num(row.count);
+      if (!row.unit || !Number.isFinite(count) || count <= 0) return null;
+      return { unit: String(row.unit), count };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeAmountMemory(food, unit, count) {
+    const id = foodMemoryId(food);
+    if (!id || !unit || !Number.isFinite(count) || count <= 0) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(AMOUNT_KEY) || '{}');
+      all[id] = { unit, count: round(count, 2) };
+      localStorage.setItem(AMOUNT_KEY, JSON.stringify(all));
+    } catch (_) {}
+  }
+
+  function initialAmountPick(ctx, food, options) {
+    if (ctx.mode === 'edit') {
+      const rebuilt = KcalAmount.reconstruct(ctx.grams, food);
+      return { unitId: rebuilt.unitId, count: rebuilt.count };
+    }
+    const memory = readAmountMemory(food);
+    if (memory && options.some((item) => item.id === memory.unit)) {
+      const option = options.find((item) => item.id === memory.unit);
+      const grams = KcalAmount.totalGrams(option.grams, memory.count);
+      if (grams != null && grams <= 20000) return { unitId: memory.unit, count: memory.count };
+    }
+    return { unitId: KcalAmount.defaultUnitId(food, options), count: 1 };
+  }
+
+  function paintUnitMenu() {
+    const menu = document.getElementById('unit-menu');
+    const label = document.getElementById('unit-label');
+    const options = (amountCtx && amountCtx.options) || [];
+    const current = options.find((item) => item.id === amountCtx.unitId) || options[0];
+    if (current) amountCtx.unitId = current.id;
+    label.textContent = current ? current.label : '1 g';
+    menu.innerHTML = options.map((item) => {
+      const selected = item.id === amountCtx.unitId;
+      return `<button type="button" class="unit-option" role="option" data-unit="${esc(item.id)}" aria-selected="${selected ? 'true' : 'false'}">${esc(item.label)}${selected ? '<span aria-hidden="true">✓</span>' : ''}</button>`;
+    }).join('');
+  }
+
+  function setUnitMenu(open) {
+    const menu = document.getElementById('unit-menu');
+    const toggle = document.getElementById('unit-toggle');
+    if (!menu || !toggle) return;
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function selectUnit(id) {
+    if (!amountCtx || !(amountCtx.options || []).some((item) => item.id === id)) return;
+    amountCtx.unitId = id;
+    paintUnitMenu();
+    setUnitMenu(false);
+    paintPreview();
+  }
+
   function openAmount(ctx) {
     const food = ctx.food || (ctx.foodId ? foodById(ctx.foodId) : null);
     const per100 = ctx.per100 || (food ? {
@@ -1621,23 +1699,14 @@
       toast('Tu potravinu už v katalogu nemám.');
       return;
     }
-    amountCtx = { ...ctx, food, per100, name };
+    const options = KcalAmount.unitsFor(food);
+    const pick = initialAmountPick(ctx, food, options);
+    amountCtx = { ...ctx, food, per100, name, options, unitId: pick.unitId };
     document.getElementById('amount-title').textContent = name;
     document.getElementById('amount-sub').textContent = `${round(per100.kcal)} kcal / 100 g · ${formatLong(ctx.date)}`;
-    document.getElementById('gram-input').value = String(ctx.grams);
-    const pack = document.getElementById('pack-btn');
-    if (food && food.package_g > 0) {
-      pack.hidden = false;
-      pack.textContent = `Balení ${food.package_g} g`;
-    } else pack.hidden = true;
-    const piece = document.getElementById('piece-btn');
-    if (food && food.piece_g > 0) {
-      piece.hidden = false;
-      piece.textContent = `1 ks · ${food.piece_g} g`;
-    } else piece.hidden = true;
-    document.getElementById('quick-grams').innerHTML = [50, 100, 150, 200]
-      .map((grams) => `<button type="button" class="pack-btn" data-grams="${grams}">${grams} g</button>`)
-      .join('');
+    document.getElementById('count-input').value = KcalAmount.formatAmount(pick.count);
+    paintUnitMenu();
+    setUnitMenu(false);
     document.getElementById('amount-save').textContent = ctx.mode === 'edit' ? 'Uložit' : 'Zapsat';
     document.getElementById('amount-delete').hidden = ctx.mode !== 'edit';
     paintMealChips();
@@ -1645,29 +1714,81 @@
     paintPreview();
   }
 
+  async function openEntryAmount(row) {
+    let food = row.foodId ? foodById(row.foodId) : null;
+    if (!food && row.foodId && supabase && !previewMode) {
+      const id = Number(row.foodId);
+      if (Number.isFinite(id)) {
+        try {
+          const { data, error } = await supabase.from('foods').select(foodSelect()).eq('id', id).maybeSingle();
+          if (!error && data) food = cacheFood(mapDbFood(data));
+        } catch (_) {}
+      }
+    }
+    openAmount({
+      mode: 'edit',
+      entryId: row.id,
+      food,
+      foodId: row.foodId,
+      grams: row.grams,
+      meal: row.meal,
+      date: row.date,
+      name: row.name,
+      per100: row.per100,
+    });
+  }
+
   function closeAmount() {
     amountCtx = null;
+    setUnitMenu(false);
     document.getElementById('amount-back').hidden = true;
   }
 
+  function currentAmount() {
+    if (!amountCtx) return null;
+    const option = (amountCtx.options || []).find((item) => item.id === amountCtx.unitId);
+    if (!option) return null;
+    const count = num(document.getElementById('count-input').value);
+    const grams = KcalAmount.totalGrams(option.grams, count);
+    if (grams == null) return null;
+    return { grams, count, unitId: option.id };
+  }
+
   function currentGrams() {
-    const grams = num(document.getElementById('gram-input').value);
-    if (!Number.isFinite(grams) || grams <= 0) return null;
-    return round(grams, 1);
+    const amount = currentAmount();
+    return amount ? amount.grams : null;
+  }
+
+  function rememberChoice() {
+    const amount = currentAmount();
+    if (!amount || !amountCtx || !amountCtx.food) return;
+    writeAmountMemory(amountCtx.food, amount.unitId, amount.count);
+  }
+
+  function nudgeCount(delta) {
+    const input = document.getElementById('count-input');
+    const current = num(input.value);
+    const base = Number.isFinite(current) ? current : 1;
+    input.value = KcalAmount.formatAmount(Math.max(1, round(base + delta, 2)));
+    setUnitMenu(false);
+    paintPreview();
   }
 
   function paintPreview() {
     const root = document.getElementById('amount-preview');
     const save = document.getElementById('amount-save');
+    const total = document.getElementById('amount-total');
     if (!amountCtx) return;
-    const grams = currentGrams();
-    if (grams == null) {
-      root.innerHTML = '<p class="note">Napiš gramy.</p>';
+    const amount = currentAmount();
+    if (!amount) {
+      total.textContent = '';
+      root.innerHTML = '<p class="note">Zadej počet větší než 0.</p>';
       save.disabled = true;
       return;
     }
     save.disabled = saving;
-    const macros = totalsFromPer100(amountCtx.per100, grams);
+    const macros = totalsFromPer100(amountCtx.per100, amount.grams);
+    total.innerHTML = `Celkem <strong>${esc(KcalAmount.formatAmount(amount.grams))} g</strong>`;
     root.innerHTML = `<div class="preview-kcal"><strong>${round(macros.kcal)}</strong> kcal</div>
       <div class="preview-macros"><span>B ${macros.protein == null ? '—' : round(macros.protein, 1)} g</span><span>S ${macros.carbs == null ? '—' : round(macros.carbs, 1)} g</span><span>T ${macros.fat == null ? '—' : round(macros.fat, 1)} g</span></div>
       <div class="note">${esc(mealLabel(amountCtx.meal === 'svacina' ? 'odpoledni' : amountCtx.meal))}</div>`;
@@ -1704,7 +1825,7 @@
     if (!amountCtx || saving) return;
     const grams = currentGrams();
     if (grams == null || grams > 20000) {
-      toast(grams == null ? 'Zadej gramy větší než 0.' : 'Gramů je moc. Nejvýš 20000.');
+      toast(grams == null ? 'Zadej počet větší než 0.' : 'Gramů je moc. Nejvýš 20000.');
       return;
     }
     saving = true;
@@ -1737,6 +1858,7 @@
           if (index >= 0) state.diary[index] = mapped;
           await refreshPantry();
         }
+        rememberChoice();
         closeAmount();
         toast('Uloženo.');
         renderScreen(activeScreen() === 'prehled' ? 'prehled' : 'prehled');
@@ -1768,6 +1890,7 @@
         try { await loadRecents(); } catch (_) {}
       }
       const mealName = mealLabel(amountCtx.meal);
+      rememberChoice();
       closeAmount();
       toast(`Přidáno do ${mealName}.`);
       navigate('prehled');
@@ -2677,7 +2800,7 @@
     const entry = event.target.closest('[data-entry]');
     if (entry) {
       const row = state.diary.find((item) => item.id === entry.dataset.entry);
-      if (row) openAmount({ mode: 'edit', entryId: row.id, grams: row.grams, meal: row.meal, date: row.date, name: row.name, per100: row.per100 });
+      if (row) void openEntryAmount(row);
       return;
     }
     const toggle = event.target.closest('[data-toggle-meal]');
@@ -2726,40 +2849,29 @@
     paintMealChips();
     paintPreview();
   });
-  document.getElementById('quick-grams').addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-grams]');
+  document.getElementById('unit-toggle').addEventListener('click', () => {
+    const menu = document.getElementById('unit-menu');
+    setUnitMenu(menu.hidden);
+  });
+  document.getElementById('unit-menu').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-unit]');
     if (!btn) return;
-    document.getElementById('gram-input').value = btn.dataset.grams;
-    paintPreview();
+    selectUnit(btn.dataset.unit);
   });
-  document.getElementById('gram-input').addEventListener('input', paintPreview);
-  document.getElementById('gram-minus').addEventListener('click', () => {
-    const current = num(document.getElementById('gram-input').value);
-    document.getElementById('gram-input').value = String(Math.max(1, round((Number.isFinite(current) ? current : 0) - 10, 1)));
-    paintPreview();
-  });
-  document.getElementById('gram-plus').addEventListener('click', () => {
-    const current = num(document.getElementById('gram-input').value);
-    document.getElementById('gram-input').value = String(round((Number.isFinite(current) ? current : 0) + 10, 1));
-    paintPreview();
-  });
-  document.getElementById('pack-btn').addEventListener('click', () => {
-    if (!amountCtx || !amountCtx.food || !amountCtx.food.package_g) return;
-    document.getElementById('gram-input').value = String(amountCtx.food.package_g);
-    paintPreview();
-  });
-  document.getElementById('piece-btn').addEventListener('click', () => {
-    if (!amountCtx || !amountCtx.food || !amountCtx.food.piece_g) return;
-    document.getElementById('gram-input').value = String(amountCtx.food.piece_g);
-    paintPreview();
-  });
+  document.getElementById('count-input').addEventListener('input', paintPreview);
+  document.getElementById('count-minus').addEventListener('click', () => nudgeCount(-1));
+  document.getElementById('count-plus').addEventListener('click', () => nudgeCount(1));
   document.getElementById('amount-cancel').addEventListener('click', closeAmount);
   document.getElementById('amount-save').addEventListener('click', () => { void commitAmount(); });
   document.getElementById('amount-delete').addEventListener('click', () => {
     if (amountCtx && amountCtx.entryId) void deleteEntry(amountCtx.entryId);
   });
   document.getElementById('amount-back').addEventListener('click', (event) => {
-    if (event.target.id === 'amount-back') closeAmount();
+    if (event.target.id === 'amount-back') {
+      closeAmount();
+      return;
+    }
+    if (!event.target.closest('#unit-toggle, #unit-menu')) setUnitMenu(false);
   });
 
   document.getElementById('food-cancel').addEventListener('click', closeFoodForm);
@@ -2860,6 +2972,12 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      const amountBack = document.getElementById('amount-back');
+      const unitMenu = document.getElementById('unit-menu');
+      if (amountBack && !amountBack.hidden && unitMenu && !unitMenu.hidden) {
+        setUnitMenu(false);
+        return;
+      }
       if (window.Fitko && window.Fitko.closeSheet()) return;
       closeTopSheet();
       return;
