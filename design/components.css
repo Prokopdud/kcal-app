@@ -1,0 +1,140 @@
+#screen-fitko {
+  color: var(--fk-ink);
+  font-family: var(--fk-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+#screen-fitko button,
+#screen-fitko input,
+#screen-fitko select,
+#screen-fitko textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+#screen-fitko .fk-card {
+  background: var(--fk-surface);
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius);
+  padding: 12px;
+}
+
+#screen-fitko .fk-label {
+  font-size: 11px;
+  color: var(--fk-muted);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#screen-fitko .fk-chip {
+  display: inline-flex;
+  align-items: center;
+  background: var(--fk-surface-2);
+  color: var(--fk-muted);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+  border: 0;
+}
+
+#screen-fitko .fk-chip.accent { background: var(--fk-accent-soft); color: var(--fk-accent); }
+#screen-fitko .fk-chip.pr { background: var(--fk-pr-soft); color: var(--fk-pr); }
+#screen-fitko .fk-chip.good { background: var(--fk-surface-2); color: var(--fk-good); }
+#screen-fitko .fk-chip.sleep { background: var(--fk-surface-2); color: var(--fk-sleep); }
+#screen-fitko .fk-chip.on { background: var(--fk-accent); color: var(--fk-on-accent); }
+
+#screen-fitko .fk-btn,
+#screen-fitko .fk-btn-ghost,
+#screen-fitko .fk-cta {
+  min-height: 44px;
+  border-radius: 14px;
+  font-weight: 800;
+  transition: transform .1s ease;
+}
+
+#screen-fitko .fk-btn {
+  background: var(--fk-accent);
+  color: var(--fk-on-accent);
+  padding: 10px 14px;
+}
+
+#screen-fitko .fk-btn-ghost {
+  background: transparent;
+  color: var(--fk-accent);
+  padding: 4px;
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 700;
+  width: 100%;
+  text-align: center;
+}
+
+#screen-fitko button:active { transform: scale(0.97); }
+
+#screen-fitko .fk-seg {
+  display: flex;
+  gap: 4px;
+  background: var(--fk-surface);
+  border: 1px solid var(--fk-line);
+  border-radius: 14px;
+  padding: 3px;
+}
+
+#screen-fitko .fk-seg button {
+  flex: 1;
+  min-height: 36px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--fk-muted);
+  padding: 6px 4px;
+}
+
+#screen-fitko .fk-seg button.on {
+  background: var(--fk-accent);
+  color: var(--fk-on-accent);
+}
+
+#screen-fitko input,
+#screen-fitko select,
+#screen-fitko textarea {
+  background: var(--fk-surface-2);
+  border: 1px solid var(--fk-line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  width: 100%;
+}
+
+#screen-fitko textarea { min-height: 72px; resize: vertical; }
+
+#screen-fitko .fk-spark .fk-line {
+  stroke: var(--fk-accent);
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: fk-draw .5s ease forwards;
+}
+
+#screen-fitko .fk-spark .fk-fill stop { stop-color: var(--fk-accent); }
+#screen-fitko .fk-spark .fk-dot { fill: var(--fk-muted); }
+#screen-fitko .fk-spark .fk-pr { fill: var(--fk-pr); }
+#screen-fitko .fk-spark .fk-end { fill: var(--fk-accent); }
+#screen-fitko .fk-spark .fk-grid { stroke: var(--fk-line); }
+#screen-fitko .fk-spark text { fill: var(--fk-muted); font-family: var(--fk-font); }
+
+@keyframes fk-draw { to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #screen-fitko button:active { transform: none; }
+  #screen-fitko .fk-spark .fk-line { animation: none; stroke-dashoffset: 0; }
+  #screen-fitko .fk-check.on { animation: none; }
+  #screen-fitko .fk-pr-banner,
+  #screen-fitko .fk-confetti i { animation: none; }
+}
