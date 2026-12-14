@@ -2,10 +2,34 @@
   const LEGACY_KEY = 'kcal-app-state-v1';
   const IMPORT_FLAG = 'kcal-app-import-done-v1';
   const UI_KEY = 'kcal-app-ui-v1';
-  const APP_ROUTES = ['dnes', 'mikro', 'zasoby', 'pridat', 'nastaveni'];
-  const WEEKDAYS = ['Po', 'Ú', 'St', 'Č', 'Pá', 'So', 'Ne'];
-  const RING_R = 11;
+  const ACT_KEY = 'kcal-app-activities-v1';
+  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro'];
+  const WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+  const SALT_GOAL = 5;
+  const SUGAR_GOAL = 50;
+  const FIBER_DEFAULT = 30;
+  const WATER_GOAL = 2500;
+  const FOOD_BASE = 'id, owner_id, source, legacy_id, barcode, name, brand, kcal, protein, carbs, fat, fiber, micros, package_g, piece_g, default_serving_g';
+  const PAGE = 50;
+  const CATEGORIES = [
+    { id: 'all', label: 'Vše', terms: [] },
+    { id: 'mlecne', label: 'Mléčné', terms: ['jogurt', 'mleko', 'syr', 'tvaroh'] },
+    { id: 'maso', label: 'Maso', terms: ['kure', 'maso', 'hovez', 'losos'] },
+    { id: 'pecivo', label: 'Pečivo', terms: ['chleb', 'rohlik', 'peciv'] },
+    { id: 'ovoce', label: 'Ovoce', terms: ['banan', 'jablko', 'ovoce'] },
+    { id: 'zelenina', label: 'Zelenina', terms: ['brokol', 'spenat', 'zelenin'] },
+    { id: 'prilohy', label: 'Přílohy', terms: ['ryze', 'brambor', 'testov', 'oves'] },
+    { id: 'sladke', label: 'Sladké', terms: ['cokol', 'susen', 'tatrank'] },
+    { id: 'napoje', label: 'Nápoje', terms: ['kofola', 'dzus', 'napoj'] },
+  ];
+  const PRESETS = [
+    { name: 'Chůze 30 min', kcal: 140 },
+    { name: 'Běh 30 min', kcal: 300 },
+    { name: 'Kolo 30 min', kcal: 250 },
+    { name: 'Posilování 40 min', kcal: 220 },
+  ];
 
+  const previewMode = new URLSearchParams(location.search).has('nahled');
   const initialHash = location.hash || '';
   let recoveryPending = initialHash.includes('type=recovery');
   let pendingAuthError = '';
@@ -15,71 +39,70 @@
   }
 
   let supabase = null;
-  try {
-    const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm');
-    const cfg = window.KCAL_SUPABASE || {};
-    if (!cfg.url || !cfg.publishableKey) throw new Error('missing config');
-    supabase = mod.createClient(cfg.url, cfg.publishableKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        flowType: 'implicit',
-      },
-    });
-  } catch (err) {
-    console.warn(err);
-    const error = document.getElementById('auth-error');
-    if (error) {
-      error.hidden = false;
-      error.textContent = 'Přihlášení se nenačetlo. Zkontroluj připojení a obnov stránku.';
-    }
-    return;
-  }
-
+  let extraCols = true;
   let addMeal = 'obed';
-  let pantryLoc = 'lednice';
-  let state = {
+  let addIntent = 'log';
+  let scanIntent = 'log';
+  let pantryLoc = 'vse';
+  let foodCategory = 'all';
+  let foodSegment = 'frequent';
+  let searchPage = 0;
+  let searchToken = 0;
+  let jidlaToken = 0;
+  let searchTimer = null;
+  let nutrientsOpen = true;
+  const mealOpen = {};
+  let openMenu = null;
+  let amountCtx = null;
+  let foodCtx = null;
+  let pantryCtx = null;
+  let saving = false;
+  let ringShown = null;
+  let suppressClick = false;
+  let sessionUser = null;
+  let appUserId = null;
+  let activeLoad = null;
+  let authMode = 'login';
+  let diarySince = null;
+  const loadedDays = new Set();
+  let mediaStream = null;
+  let detectTimer = null;
+  let scanning = false;
+  let zxingLoading = null;
+  let barcodeAbort = null;
+
+  const state = {
     selectedDate: null,
     openedOn: null,
     diary: [],
     goals: [],
     pantry: [],
+    water: [],
+    weights: [],
     ready: false,
   };
-  let dbFoods = [];
-  let sessionUser = null;
-  let appUserId = null;
-  let activeLoad = null;
-  let authMode = 'login';
-  let amountCtx = null;
-  let foodCtx = null;
-  let saving = false;
-
-  let mediaStream = null;
-  let detectTimer = null;
-  let zxingReader = null;
-  let zxingControls = null;
-  let scanning = false;
-  let zxingLoading = null;
-  let sessionFoods = new Map();
-  let shownOff = new Map();
-  let offHits = [];
-  let offFor = '';
-  let offToken = 0;
-  let offAbort = null;
-  let offTimer = null;
-  let barcodeAbort = null;
-  let hold = null;
-  let pressSerial = 0;
+  const foodCache = new Map();
+  let bundledCache = null;
+  let frequentFoods = [];
+  let recentFoods = [];
+  let activities = {};
+  try {
+    activities = JSON.parse(localStorage.getItem(ACT_KEY) || '{}') || {};
+  } catch (_) {
+    activities = {};
+  }
 
   function todayISO() {
+    return pragueDate(new Date());
+  }
+
+  function pragueDate(value) {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Europe/Prague',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).formatToParts(new Date());
+    }).formatToParts(new Date(value));
     const get = (type) => parts.find((p) => p.type === type).value;
     return `${get('year')}-${get('month')}-${get('day')}`;
   }
@@ -120,7 +143,7 @@
   }
 
   function esc(value) {
-    return String(value)
+    return String(value ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -138,6 +161,10 @@
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
+  }
+
+  function likeTerm(value) {
+    return fold(value).replace(/[%_\\,().]/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
   function normalizeBarcode(code) {
@@ -218,39 +245,76 @@
     return Number.isFinite(n) ? sum + n : sum;
   }
 
-  /* Green: at the goal, slack up to about +3% or +80 kcal.
-     Orange: a bit over, up to about +10% or +250 kcal.
-     Red: above that. Gray: under the goal. No goal: a short teal arc if anything was logged. */
-  function dayBand(kcal, goalKcal) {
-    const eaten = Math.max(0, Number(kcal) || 0);
-    const goal = Number(goalKcal);
-    if (!Number.isFinite(goal) || goal <= 0) {
-      return eaten > 0 ? { band: 'logged', fill: 0.35 } : { band: 'none', fill: 0 };
-    }
-    if (eaten < goal) return { band: 'under', fill: eaten / goal };
-    const over = eaten - goal;
-    const greenMax = Math.max(80, goal * 0.03);
-    const orangeMax = Math.max(250, goal * 0.1);
-    if (over <= greenMax) return { band: 'met', fill: 1 };
-    if (over <= orangeMax) return { band: 'over', fill: 1 };
-    return { band: 'high', fill: 1 };
+  function mealLabel(id) {
+    return (KCAL.mealLabels && KCAL.mealLabels[id]) || id;
   }
 
-  function bandLabel(band) {
-    if (band === 'met') return 'v cíli';
-    if (band === 'over') return 'trochu nad';
-    if (band === 'high') return 'moc';
-    if (band === 'logged' || band === 'none') return 'bez cíle';
-    return 'pod cílem';
+  function mealMeta(id) {
+    return (KCAL.meals || []).find((meal) => meal.id === id) || { id, label: mealLabel(id), emoji: '🍽️' };
+  }
+
+  function splitBrand(name, brand) {
+    if (brand) return { name, brand };
+    const match = String(name || '').match(/^(.*)\s+\(([^)]+)\)\s*$/);
+    if (!match) return { name, brand: '' };
+    const inside = match[2].trim();
+    if (!/^[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ0-9]/.test(inside) || inside.length < 2) return { name, brand: '' };
+    return { name: match[1].trim(), brand: inside };
+  }
+
+  function safeImage(url) {
+    if (!url || typeof url !== 'string') return '';
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' ? parsed.href : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function foodEmoji(food) {
+    const blob = fold(`${food.category || ''} ${food.name || ''} ${food.brand || ''}`);
+    const rules = [
+      [/jogurt|mleko|syr|tvaroh|mlecn/, '🥛'],
+      [/kure|maso|hovez|vepr|ryb|losos|sunk|protein/, '🍗'],
+      [/banan|jabl|ovoce|pomeranc|jahod/, '🍌'],
+      [/brokol|spenat|zelenin|salat|okurk|rajc/, '🥦'],
+      [/chleb|peciv|rohlik|housk/, '🍞'],
+      [/cokol|slad|susen|tatrank|orech/, '🍫'],
+      [/kofola|dzus|napoj|limon|caj|voda/, '🥤'],
+      [/ryze|testov|bramb|oves|cocka/, '🍚'],
+      [/vejce/, '🥚'],
+      [/olej|maslo/, '🫒'],
+    ];
+    for (const [re, emoji] of rules) {
+      if (re.test(blob)) return emoji;
+    }
+    return '🍽️';
+  }
+
+  function matchesCategory(food, catId) {
+    if (!catId || catId === 'all') return true;
+    const cat = CATEGORIES.find((item) => item.id === catId);
+    if (!cat || !cat.terms.length) return true;
+    const blob = fold(`${food.name} ${food.brand || ''} ${food.category || ''}`);
+    return cat.terms.some((term) => blob.includes(term));
+  }
+
+  function foodSelect() {
+    return extraCols ? FOOD_BASE + ', category, image_url' : FOOD_BASE;
   }
 
   function mapDbFood(row) {
+    if (!row) return null;
+    const parts = splitBrand(row.name, row.brand || '');
     return {
       dbId: row.id,
       id: row.legacy_id || ('db:' + row.id),
       legacyId: row.legacy_id || null,
-      name: row.name,
-      brand: row.brand || '',
+      name: parts.name,
+      brand: parts.brand || '',
+      category: row.category || '',
+      image_url: safeImage(row.image_url),
       barcode: row.barcode || '',
       kcal: num(row.kcal),
       protein: optionalMacro(row.protein),
@@ -270,12 +334,15 @@
 
   function mapBundled(food) {
     const id = String(food.id);
+    const parts = splitBrand(food.name, food.brand || '');
     return {
       dbId: null,
       id,
       legacyId: id,
-      name: food.name,
-      brand: food.brand || '',
+      name: parts.name,
+      brand: parts.brand || '',
+      category: food.category || '',
+      image_url: safeImage(food.image_url),
       barcode: food.barcode ? String(food.barcode) : '',
       kcal: num(food.kcal),
       protein: optionalMacro(food.protein),
@@ -293,41 +360,36 @@
     };
   }
 
-  function catalog() {
-    const byLegacy = new Map();
-    const byBarcode = new Map();
-    for (const row of dbFoods) {
-      const food = mapDbFood(row);
-      if (food.legacyId) byLegacy.set(food.legacyId, food);
-      if (food.barcode) byBarcode.set(String(food.barcode), food);
-    }
-    const list = [];
-    const seenDb = new Set();
-    for (const raw of KCAL.foods || []) {
-      const fromDb = byLegacy.get(raw.id) || (raw.barcode && byBarcode.get(String(raw.barcode)));
-      const food = fromDb || mapBundled(raw);
-      list.push(food);
-      if (food.dbId != null) seenDb.add(food.dbId);
-    }
-    const extras = [];
-    for (const row of dbFoods) {
-      if (seenDb.has(row.id)) continue;
-      extras.push(mapDbFood(row));
-      seenDb.add(row.id);
-    }
-    extras.sort((a, b) => a.name.localeCompare(b.name, 'cs'));
-    list.push(...extras);
-    sessionFoods.forEach((food) => {
-      if (list.some((item) => item.id === food.id || (food.barcode && item.barcode === food.barcode))) return;
-      list.push(food);
-    });
-    return list;
+  function cacheFood(food) {
+    if (!food) return null;
+    if (food.dbId != null) foodCache.set('db:' + food.dbId, food);
+    if (food.id) foodCache.set('id:' + food.id, food);
+    if (food.legacyId) foodCache.set('leg:' + food.legacyId, food);
+    if (food.barcode) foodCache.set('bc:' + food.barcode, food);
+    return food;
   }
 
   function foodById(id) {
     if (id == null || id === '') return null;
     const key = String(id);
-    return catalog().find((food) => food.id === key || String(food.dbId) === key || food.legacyId === key) || null;
+    return foodCache.get('db:' + key)
+      || foodCache.get('id:' + key)
+      || foodCache.get('leg:' + key)
+      || foodCache.get('bc:' + key)
+      || null;
+  }
+
+  function bundledFoods() {
+    if (bundledCache) return bundledCache;
+    bundledCache = (KCAL.foods || []).map((food) => cacheFood(mapBundled(food)));
+    return bundledCache;
+  }
+
+  function allKnownFoods() {
+    const map = new Map();
+    for (const food of bundledFoods()) map.set(food.id, food);
+    for (const food of foodCache.values()) map.set(food.id, food);
+    return [...map.values()];
   }
 
   function goalsFor(date) {
@@ -342,11 +404,9 @@
     return state.diary.filter((entry) => entry.date === date);
   }
 
-  function dayTotals(date, opts) {
-    const options = opts || {};
+  function dayTotals(date) {
     const totals = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, micros: {} };
-    const rows = entriesOn(date).filter((entry) => entry.id !== options.excludeId);
-    for (const entry of rows) {
+    for (const entry of entriesOn(date)) {
       totals.kcal = addNum(totals.kcal, entry.kcal);
       totals.protein = addNum(totals.protein, entry.protein);
       totals.carbs = addNum(totals.carbs, entry.carbs);
@@ -366,12 +426,62 @@
     return totals;
   }
 
+  function saltFromMicros(micros) {
+    if (!micros) return 0;
+    if (micros.salt_g != null && Number.isFinite(num(micros.salt_g))) return num(micros.salt_g);
+    if (micros.na_mg != null && Number.isFinite(num(micros.na_mg))) return num(micros.na_mg) * 2.5 / 1000;
+    return 0;
+  }
+
+  function sugarFromMicros(micros) {
+    if (!micros || micros.sugars_g == null) return 0;
+    const n = num(micros.sugars_g);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function nutrientEaten(date, key) {
+    const totals = dayTotals(date);
+    if (key === 'salt') return round(entriesOn(date).reduce((sum, entry) => sum + saltFromMicros(entry.micros), 0), 2);
+    if (key === 'sugars') return round(entriesOn(date).reduce((sum, entry) => sum + sugarFromMicros(entry.micros), 0), 1);
+    return totals[key] || 0;
+  }
+
+  function activityKcal(date) {
+    return round((activities[date] || []).reduce((sum, item) => sum + num(item.kcal), 0));
+  }
+
+  function saveActivities() {
+    try { localStorage.setItem(ACT_KEY, JSON.stringify(activities)); } catch (_) {}
+  }
+
+  function streakCount() {
+    const today = todayISO();
+    let cursor = dayTotals(today).kcal > 0 ? today : addDays(today, -1);
+    if (dayTotals(cursor).kcal <= 0) return 0;
+    let count = 0;
+    while (dayTotals(cursor).kcal > 0 && count < 400) {
+      count += 1;
+      cursor = addDays(cursor, -1);
+    }
+    return count;
+  }
+
+  function dayWord(count) {
+    if (count === 1) return 'den';
+    if (count >= 2 && count <= 4) return 'dny';
+    return 'dní';
+  }
+
   function formatDate(iso) {
-    return parseISO(iso).toLocaleDateString('cs-CZ', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'numeric',
-    });
+    return parseISO(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+  }
+
+  function formatLong(iso) {
+    const today = todayISO();
+    if (iso === today) return 'dnes, ' + formatDate(iso);
+    if (iso === addDays(today, -1)) return 'včera, ' + formatDate(iso);
+    if (iso === addDays(today, 1)) return 'zítra, ' + formatDate(iso);
+    return parseISO(iso).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' });
   }
 
   function toast(msg, ms) {
@@ -388,9 +498,7 @@
         selectedDate: state.selectedDate,
         openedOn: state.openedOn,
       }));
-    } catch (_) {
-      /* the diary itself is in Supabase */
-    }
+    } catch (_) {}
   }
 
   function readLegacy() {
@@ -494,40 +602,51 @@
 
   function mapPantry(row) {
     const embedded = Array.isArray(row.foods) ? row.foods[0] : row.foods;
-    const local = dbFoods.find((item) => item.id === row.food_id);
     return {
       id: row.id,
       foodId: row.food_id,
-      name: (embedded && embedded.name) || (local && local.name) || 'Neznámá potravina',
+      name: (embedded && embedded.name) || 'Neznámá potravina',
+      brand: (embedded && embedded.brand) || '',
       loc: row.loc,
       qty: num(row.quantity),
       unit: row.unit,
-      expiry: row.expiry,
+      expiry: row.expiry || '',
       opened: !!row.opened,
     };
   }
 
-  function rememberFood(row) {
-    const index = dbFoods.findIndex((item) => item.id === row.id);
-    if (index >= 0) dbFoods[index] = row;
-    else dbFoods.push(row);
+  function entriesForMeal(date, mealId) {
+    return entriesOn(date).filter((entry) => entry.meal === mealId || (mealId === 'odpoledni' && entry.meal === 'svacina'));
   }
 
   async function refreshPantry() {
-    const embedded = await supabase
-      .from('pantry_items')
-      .select('id, loc, quantity, unit, expiry, opened, food_id, foods(name)')
-      .order('id');
+    const cols = extraCols ? 'name, brand, category, image_url' : 'name, brand';
+    const embedded = await supabase.from('pantry_items').select(`id, loc, quantity, unit, expiry, opened, food_id, foods(${cols})`).order('id');
     if (!embedded.error) {
       state.pantry = (embedded.data || []).map(mapPantry);
       return;
     }
-    const plain = await supabase
-      .from('pantry_items')
-      .select('id, loc, quantity, unit, expiry, opened, food_id')
-      .order('id');
+    const plain = await supabase.from('pantry_items').select('id, loc, quantity, unit, expiry, opened, food_id').order('id');
     if (plain.error) throw plain.error;
     state.pantry = (plain.data || []).map(mapPantry);
+  }
+
+  async function loadRecents() {
+    const cols = foodSelect();
+    const pull = async (order) => supabase
+      .from('food_recents')
+      .select(`food_id, last_used_at, use_count, foods(${cols})`)
+      .order(order, { ascending: false })
+      .limit(PAGE);
+    let freq = await pull('use_count');
+    if (freq.error && extraCols) {
+      extraCols = false;
+      freq = await pull('use_count');
+    }
+    const recent = freq.error ? { data: [] } : await pull('last_used_at');
+    const mapRows = (rows) => (rows || []).map((row) => row.foods && cacheFood(mapDbFood(row.foods))).filter(Boolean);
+    frequentFoods = mapRows(freq.data);
+    recentFoods = mapRows(recent.data);
   }
 
   async function loadAll(session) {
@@ -536,51 +655,78 @@
       imported = await maybeImport(session.user.id);
     } catch (err) {
       console.warn(err);
-      toast('Starý deník z prohlížeče se nepodařilo přenést. Obnov stránku a zkus to znovu.', 4200);
+      toast('Starý deník z prohlížeče se nepodařilo přenést.', 4200);
     }
-    const [foodsRes, diaryRes, goalsRes] = await Promise.all([
-      supabase.from('foods').select('*').order('name'),
-      supabase.from('diary_entries').select('*').order('id', { ascending: true }),
+    const probe = await supabase.from('foods').select('id, category, image_url').limit(1);
+    extraCols = !probe.error;
+    const today = todayISO();
+    diarySince = addDays(today, -180);
+    const [diaryRes, goalsRes, waterRes, weightRes] = await Promise.all([
+      supabase.from('diary_entries').select('*').gte('eaten_on', diarySince).order('id', { ascending: true }),
       supabase.from('user_goals').select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').order('effective_from'),
+      supabase.from('water_logs').select('id, logged_at, ml').order('logged_at', { ascending: false }).limit(180),
+      supabase.from('weight_logs').select('id, logged_on, kg').order('logged_on', { ascending: false }).limit(60),
     ]);
-    if (foodsRes.error) throw foodsRes.error;
     if (diaryRes.error) throw diaryRes.error;
     if (goalsRes.error) throw goalsRes.error;
-    dbFoods = foodsRes.data || [];
     state.diary = (diaryRes.data || []).map(mapEntry);
     state.goals = (goalsRes.data || []).map(mapGoal);
+    state.water = (waterRes.data || []).map((row) => ({ id: row.id, date: pragueDate(row.logged_at), ml: num(row.ml) }));
+    state.weights = weightRes.data || [];
     await refreshPantry();
-    const today = todayISO();
+    try { await loadRecents(); } catch (err) { console.warn(err); }
     state.selectedDate = loadUiDate();
     state.openedOn = today;
     state.ready = true;
-    if (imported && Number(imported.entries_imported) > 0) {
-      toast(`Přenesený deník: ${imported.entries_imported} zápisů.`, 3600);
-    } else if (imported && Number(imported.foods_upserted) > 0) {
-      toast('Vlastní potraviny jsou v účtu.', 3200);
-    }
+    if (imported && Number(imported.entries_imported) > 0) toast(`Přenesený deník: ${imported.entries_imported} zápisů.`, 3600);
+  }
+
+  async function ensureDay(iso) {
+    if (previewMode || !supabase || !diarySince || iso >= diarySince || loadedDays.has(iso)) return;
+    loadedDays.add(iso);
+    const { data, error } = await supabase.from('diary_entries').select('*').eq('eaten_on', iso);
+    if (error) return;
+    const fresh = (data || []).map(mapEntry);
+    state.diary = state.diary.filter((entry) => entry.date !== iso).concat(fresh);
   }
 
   async function ensureFoodRow(food) {
     if (!food) throw new Error('missing food');
+    if (previewMode) {
+      if (!food.id) food.id = 'u' + Date.now().toString(36);
+      cacheFood(food);
+      return food.dbId || food.id;
+    }
     if (food.dbId) return food.dbId;
     const userId = sessionUser && sessionUser.id;
     if (!userId) throw new Error('no session');
     const legacy = food.legacyId || (food.id && !String(food.id).startsWith('db:') ? String(food.id) : null);
     const barcode = normalizeBarcode(food.barcode);
-    const owned = dbFoods.find((row) => row.owner_id && (
-      (legacy && row.legacy_id === legacy) || (barcode && row.barcode === barcode)
-    ));
-    if (owned) return owned.id;
-    const shared = dbFoods.find((row) => !row.owner_id && legacy && row.legacy_id === legacy);
-    if (shared && !food.off && food.source !== 'off') return shared.id;
-    const source = food.off || (legacy && String(legacy).startsWith('off:')) ? 'off' : 'manual';
+    if (barcode) {
+      const { data } = await supabase.from('foods').select(foodSelect()).eq('barcode', barcode).limit(5);
+      const rows = data || [];
+      const own = rows.find((row) => row.owner_id === userId);
+      if (own) {
+        cacheFood(mapDbFood(own));
+        return own.id;
+      }
+      const shared = rows.find((row) => !row.owner_id);
+      if (shared && food.source !== 'off' && !food.off) return shared.id;
+    }
+    if (legacy && food.source !== 'off' && !food.off) {
+      const { data } = await supabase.from('foods').select('id').is('owner_id', null).eq('legacy_id', legacy).limit(1);
+      if (data && data[0]) return data[0].id;
+    }
+    const source = food.off || food.source === 'off' || (legacy && String(legacy).startsWith('off:')) ? 'off' : 'manual';
     const payload = {
       owner_id: userId,
       source,
       legacy_id: legacy,
       barcode: barcode || null,
-      name: String(food.name || '').trim().slice(0, 80),
+      name: String(food.name || '').trim().slice(0, 120),
+      brand: food.brand ? String(food.brand).trim().slice(0, 80) : null,
+      category: food.category ? String(food.category).trim().slice(0, 40) : null,
+      image_url: safeImage(food.image_url) || null,
       kcal: num(food.kcal),
       protein: optionalMacro(food.protein),
       carbs: optionalMacro(food.carbs),
@@ -592,251 +738,75 @@
       default_serving_g: positiveOrNull(food.default_serving_g) || 100,
     };
     if (!payload.name || !Number.isFinite(payload.kcal)) throw new Error('invalid food');
-    const { data, error } = await supabase.from('foods').insert(payload).select('*').single();
-    if (error) {
-      if (error.code === '23505') {
-        const { data: rows, error: readError } = await supabase.from('foods').select('*').eq('owner_id', userId);
-        if (readError) throw error;
-        for (const row of rows || []) rememberFood(row);
-        const again = (rows || []).find((row) => (legacy && row.legacy_id === legacy) || (barcode && row.barcode === barcode));
-        if (again) return again.id;
+    let body = { ...payload };
+    if (!extraCols) {
+      delete body.category;
+      delete body.image_url;
+    }
+    let res = await supabase.from('foods').insert(body).select(foodSelect()).single();
+    if (res.error && /category|image_url/.test(String(res.error.message || ''))) {
+      extraCols = false;
+      delete body.category;
+      delete body.image_url;
+      res = await supabase.from('foods').insert(body).select(foodSelect()).single();
+    }
+    if (res.error && res.error.code === '23505') {
+      const { data: rows } = await supabase.from('foods').select(foodSelect()).eq('owner_id', userId).limit(20);
+      const again = (rows || []).find((row) => (legacy && row.legacy_id === legacy) || (barcode && row.barcode === barcode));
+      if (again) {
+        cacheFood(mapDbFood(again));
+        return again.id;
       }
-      throw error;
     }
-    rememberFood(data);
-    if (food.id) sessionFoods.delete(food.id);
-    return data.id;
+    if (res.error) throw res.error;
+    cacheFood(mapDbFood(res.data));
+    return res.data.id;
   }
 
-  function redirectUrl() {
-    const url = new URL(location.href);
-    url.hash = '';
-    url.search = '';
-    return url.origin + url.pathname;
+  function filterLocal(query, category) {
+    const term = fold(query.trim());
+    return allKnownFoods().filter((food) => {
+      if (!matchesCategory(food, category)) return false;
+      if (!term) return category !== 'all';
+      return fold(`${food.name} ${food.brand || ''} ${food.category || ''}`).includes(term);
+    });
   }
 
-  function czechAuthError(err) {
-    const code = String((err && (err.code || err.error_code)) || '');
-    const msg = String((err && err.message) || '');
-    const hay = (code + ' ' + msg).toLowerCase();
-    if (code === 'password_mismatch') return 'Hesla se neshodují.';
-    if (hay.includes('invalid_credentials') || hay.includes('invalid login')) return 'E-mail nebo heslo nesedí.';
-    if (hay.includes('email_not_confirmed') || hay.includes('not confirmed')) return 'Nejdřív potvrď e-mail, pak se přihlas.';
-    if (hay.includes('user_already_exists') || hay.includes('already registered') || hay.includes('already been registered')) {
-      return 'Účet s tímhle e-mailem už existuje. Přihlas se.';
+  async function searchFoods(query, category, page) {
+    const local = filterLocal(query, category);
+    if (previewMode || !supabase) return local.slice(page * PAGE, page * PAGE + PAGE);
+    const term = likeTerm(query);
+    const cat = CATEGORIES.find((item) => item.id === category);
+    const from = page * PAGE;
+    let req = supabase.from('foods').select(foodSelect());
+    if (term) req = req.ilike('name_search', `%${term}%`);
+    else if (cat && cat.terms.length) req = req.or(cat.terms.slice(0, 4).map((item) => `name_search.ilike.%${item}%`).join(','));
+    else return local.slice(0, PAGE);
+    let res = await req.range(from, from + PAGE - 1);
+    if (res.error) {
+      extraCols = false;
+      const safe = (term || (cat && cat.terms[0]) || '').replace(/[%_,.()]/g, '');
+      let req2 = supabase.from('foods').select(FOOD_BASE);
+      if (safe) req2 = req2.or(`name.ilike.%${safe}%,brand.ilike.%${safe}%`);
+      res = await req2.range(from, from + PAGE - 1);
     }
-    if (hay.includes('email_address_not_authorized')) return 'Na tuhle adresu teď nejde poslat e-mail.';
-    if (hay.includes('over_email_send_rate_limit') || hay.includes('email rate limit')) return 'E-mailů bylo moc najednou. Zkus to za chvíli.';
-    if (hay.includes('email_address_invalid') || (hay.includes('invalid') && hay.includes('email'))) return 'E-mail nevypadá správně.';
-    if (hay.includes('weak_password') || (hay.includes('password') && (hay.includes('short') || hay.includes('least') || hay.includes('6')))) {
-      return 'Heslo musí mít aspoň 6 znaků.';
-    }
-    if (hay.includes('redirect')) return 'Tahle adresa není v Supabase povolená jako návrat z e-mailu.';
-    return 'Nepovedlo se to. Zkus to znovu.';
-  }
-
-  function showAuthError(message) {
-    const error = document.getElementById('auth-error');
-    const info = document.getElementById('auth-info');
-    if (info) info.hidden = true;
-    if (!error) return;
-    error.hidden = !message;
-    error.textContent = message || '';
-  }
-
-  function showAuthInfo(message) {
-    const error = document.getElementById('auth-error');
-    const info = document.getElementById('auth-info');
-    if (error) error.hidden = true;
-    if (!info) return;
-    info.hidden = !message;
-    info.textContent = message || '';
-  }
-
-  function showAuthMode(mode) {
-    authMode = mode;
-    const titles = {
-      login: 'Přihlášení',
-      signup: 'Nový účet',
-      reset: 'Zapomenuté heslo',
-      recovery: 'Nové heslo',
-    };
-    const leads = {
-      login: 'Deník, potraviny a cíle se ukládají k tvému účtu.',
-      signup: 'Po odeslání přijde e-mail s odkazem. Heslo má aspoň 6 znaků.',
-      reset: 'Pošleme odkaz na nové heslo. Otevři ho v tomhle prohlížeči.',
-      recovery: 'Nastav si nové heslo k tomuto účtu.',
-    };
-    const submits = {
-      login: 'Přihlásit se',
-      signup: 'Vytvořit účet',
-      reset: 'Poslat odkaz',
-      recovery: 'Uložit heslo',
-    };
-    document.getElementById('auth-title').textContent = titles[mode];
-    document.getElementById('auth-lead').textContent = leads[mode];
-    document.getElementById('auth-form').hidden = false;
-    document.getElementById('auth-links').hidden = mode === 'recovery';
-    document.getElementById('auth-email-field').hidden = mode === 'recovery';
-    document.getElementById('auth-password-field').hidden = mode === 'reset';
-    document.getElementById('auth-password2-field').hidden = mode !== 'signup' && mode !== 'recovery';
-    document.getElementById('auth-submit').textContent = submits[mode];
-    document.getElementById('auth-submit').disabled = false;
-    const password = document.getElementById('auth-password');
-    password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
-    password.placeholder = '';
-    document.getElementById('auth-password-label').textContent = mode === 'recovery' ? 'Nové heslo' : 'Heslo';
-    const toggle = document.getElementById('auth-toggle');
-    const reset = document.getElementById('auth-reset');
-    if (mode === 'login') {
-      toggle.hidden = false;
-      toggle.textContent = 'Nemám účet — vytvořit';
-      reset.hidden = false;
-      reset.textContent = 'Zapomenuté heslo';
-    } else if (mode === 'signup') {
-      toggle.hidden = false;
-      toggle.textContent = 'Už účet mám — přihlásit';
-      reset.hidden = true;
-    } else if (mode === 'reset') {
-      toggle.hidden = false;
-      toggle.textContent = 'Zpět na přihlášení';
-      reset.hidden = true;
-    }
-    showShell('auth');
-  }
-
-  function showLoading(message) {
-    document.getElementById('auth-title').textContent = message;
-    document.getElementById('auth-lead').textContent = 'Chvilku.';
-    document.getElementById('auth-form').hidden = true;
-    document.getElementById('auth-links').hidden = true;
-    showAuthError('');
-    showShell('auth');
-  }
-
-  function showShell(mode) {
-    const loggedIn = mode === 'app';
-    document.getElementById('bottom-nav').hidden = !loggedIn;
-    document.getElementById('open-settings').hidden = !loggedIn;
-    document.getElementById('date-pill').hidden = !loggedIn;
-    if (!loggedIn) {
-      document.querySelectorAll('.screen').forEach((screen) => {
-        screen.classList.toggle('active', screen.id === 'screen-auth');
+    if (res.error) return page === 0 ? local.slice(0, PAGE) : [];
+    let remote = (res.data || []).map((row) => cacheFood(mapDbFood(row))).filter(Boolean);
+    if (category !== 'all') remote = remote.filter((food) => matchesCategory(food, category));
+    if (page === 0) {
+      const seen = new Set();
+      remote.forEach((food) => {
+        if (food.barcode) seen.add(String(food.barcode));
+        if (food.legacyId) seen.add(String(food.legacyId));
       });
-    }
-  }
-
-  function routeFromHash() {
-    const raw = (location.hash || '').replace(/^#/, '');
-    if (!raw || raw.includes('=') || raw.includes('&')) return 'dnes';
-    return APP_ROUTES.includes(raw) ? raw : 'dnes';
-  }
-
-  function cleanAuthHash() {
-    const hash = location.hash || '';
-    if (!(hash.includes('access_token') || hash.includes('error=') || hash.includes('refresh_token'))) return;
-    const route = recoveryPending ? '' : '#' + routeFromHash();
-    history.replaceState(null, '', location.pathname + location.search + route);
-  }
-
-  async function enterApp(session) {
-    if (!session || !session.user || recoveryPending) return;
-    if (appUserId === session.user.id && state.ready) {
-      showShell('app');
-      navigate(routeFromHash());
-      return;
-    }
-    if (activeLoad) return activeLoad;
-    activeLoad = (async () => {
-      sessionUser = session.user;
-      showLoading('Načítám deník…');
-      try {
-        await loadAll(session);
-        appUserId = session.user.id;
-        cleanAuthHash();
-        showShell('app');
-        navigate(routeFromHash());
-      } catch (err) {
-        console.warn(err);
-        state.ready = false;
-        appUserId = null;
-        showAuthMode('login');
-        showAuthError('Deník se nepodařilo načíst. Zkus to znovu.');
-      } finally {
-        activeLoad = null;
+      for (const food of local) {
+        if (remote.length >= PAGE) break;
+        const key = food.barcode || food.legacyId;
+        if (key && seen.has(String(key))) continue;
+        remote.push(food);
       }
-    })();
-    return activeLoad;
-  }
-
-  function onAuth(event, session) {
-    cleanAuthHash();
-    if (recoveryPending || event === 'PASSWORD_RECOVERY') {
-      recoveryPending = true;
-      sessionUser = session ? session.user : sessionUser;
-      showAuthMode('recovery');
-      return;
     }
-    if (!session) {
-      appUserId = null;
-      sessionUser = null;
-      state.ready = false;
-      state.diary = [];
-      state.goals = [];
-      state.pantry = [];
-      dbFoods = [];
-      showAuthMode(authMode === 'signup' || authMode === 'reset' ? authMode : 'login');
-      if (pendingAuthError) {
-        showAuthError(pendingAuthError);
-        pendingAuthError = '';
-      }
-      return;
-    }
-    void enterApp(session);
-  }
-
-  supabase.auth.onAuthStateChange((event, session) => {
-    setTimeout(() => onAuth(event, session), 0);
-  });
-
-  function setSelectedDate(iso) {
-    if (!isISO(iso)) return;
-    state.selectedDate = iso;
-    persistUi();
-    closeAmount();
-    const active = document.querySelector('.screen.active');
-    const name = active ? active.id.replace('screen-', '') : 'dnes';
-    paintDate();
-    if (name === 'dnes') renderDnes();
-    else if (name === 'mikro') renderMikro();
-    else if (name === 'pridat') renderPridat();
-    else renderDnes();
-  }
-
-  function paintDate() {
-    const pill = document.getElementById('date-pill');
-    if (pill) pill.textContent = formatDate(state.selectedDate);
-    const input = document.getElementById('date-input');
-    if (input && document.activeElement !== input) input.value = state.selectedDate;
-    const jump = document.getElementById('jump-today');
-    if (jump) jump.hidden = state.selectedDate === todayISO();
-  }
-
-  function setRing(el, fill) {
-    const circ = 2 * Math.PI * (el.id === 'kcal-ring' ? 48 : RING_R);
-    const clamped = Math.max(0, Math.min(1, fill));
-    if (clamped <= 0) {
-      el.style.strokeDasharray = '0';
-      el.style.strokeDashoffset = '0';
-      return;
-    }
-    el.style.strokeDasharray = String(circ);
-    el.style.strokeDashoffset = String(circ * (1 - clamped));
-  }
-
-  function findByBarcode(code) {
-    const cleaned = normalizeBarcode(code) || String(code || '').replace(/\s+/g, '');
-    return catalog().find((food) => food.barcode && food.barcode === cleaned) || null;
+    return remote;
   }
 
   function gramsFromText(text) {
@@ -891,46 +861,57 @@
       if (!Number.isFinite(value) || value < 0 || value > 100) return null;
       return round(value, 1);
     };
+    const micros = {};
+    const sugars = macro('sugars_100g');
+    if (sugars != null) micros.sugars_g = sugars;
+    let salt = macro('salt_100g');
+    if (salt == null) {
+      const sodium = num(source['sodium_100g']);
+      if (Number.isFinite(sodium) && sodium >= 0 && sodium <= 40) salt = round(sodium * 2.5, 2);
+    }
+    if (salt != null) micros.salt_g = salt;
     return {
       kcal: round(kcal, 1),
       protein: macro('proteins_100g'),
       carbs: macro('carbohydrates_100g'),
       fat: macro('fat_100g'),
       fiber: macro('fiber_100g'),
+      micros,
     };
   }
 
-  function offName(product) {
-    const czech = String(product.product_name_cs || '').trim();
-    const name = String(product.product_name || '').trim();
-    let label = czech || name;
-    if (!label) return '';
-    const brand = String(product.brands || '').split(',')[0].trim();
-    if (brand && !label.toLowerCase().includes(brand.toLowerCase())) {
-      label = `${label} (${brand})`;
+  function offCategory(product) {
+    const tags = product.categories_tags_cs || product.categories_tags;
+    if (Array.isArray(tags) && tags.length) {
+      return String(tags[tags.length - 1]).replace(/^[a-z]{2}:/, '').replace(/-/g, ' ').slice(0, 40);
     }
-    return label.slice(0, 80);
+    const parts = String(product.categories || '').split(',').map((part) => part.trim()).filter(Boolean);
+    return parts.length ? parts[parts.length - 1].slice(0, 40) : '';
   }
 
   function mapOffProduct(product) {
     if (!product) return null;
     const code = normalizeBarcode(product.code);
-    const name = offName(product);
+    const name = String(product.product_name_cs || product.product_name || '').trim().slice(0, 120);
     if (!code || !name) return null;
     const nutrition = offNutrition(product.nutriments);
     const pack = gramsFromOff(product);
     const piece = servingGrams(product);
+    const image = safeImage(product.image_front_small_url || product.image_front_url || product.image_url || '');
     const food = {
       id: 'off:' + code,
       legacyId: 'off:' + code,
       dbId: null,
       name,
+      brand: String(product.brands || '').split(',')[0].trim().slice(0, 60),
+      category: offCategory(product),
+      image_url: image,
       barcode: code,
       off: true,
-      owned: false,
-      custom: false,
+      owned: true,
+      custom: true,
       source: 'off',
-      micros: {},
+      micros: nutrition ? nutrition.micros : {},
       kcal: nutrition ? nutrition.kcal : null,
       protein: nutrition ? nutrition.protein : null,
       carbs: nutrition ? nutrition.carbs : null,
@@ -956,7 +937,7 @@
   }
 
   async function fetchOffByCode(code, signal) {
-    const fields = 'code,product_name,product_name_cs,brands,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_size,nutriments';
+    const fields = 'code,product_name,product_name_cs,brands,categories,categories_tags,categories_tags_cs,image_front_small_url,image_front_url,image_url,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_size,nutriments';
     const data = await offGet(
       `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${fields}`,
       signal
@@ -965,56 +946,652 @@
     return mapOffProduct(data.product);
   }
 
-  async function searchOff(query, signal) {
-    const params = new URLSearchParams({
-      q: query,
-      page_size: '12',
-      lc: 'cs',
-      cc: 'cz',
-      fields: 'code,product_name,product_name_cs,brands,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_size,nutriments',
-    });
-    const data = await offGet(`https://world.openfoodfacts.org/api/v2/search?${params}`, signal);
-    const foods = [];
-    for (const product of (data && data.products) || []) {
-      const food = mapOffProduct(product);
-      if (food) foods.push(food);
+  async function fetchFoodByBarcode(code) {
+    if (previewMode || !supabase) {
+      return allKnownFoods().find((food) => food.barcode === code) || null;
     }
-    return foods;
+    let res = await supabase.from('foods').select(foodSelect()).eq('barcode', code).limit(5);
+    if (res.error && extraCols) {
+      extraCols = false;
+      res = await supabase.from('foods').select(foodSelect()).eq('barcode', code).limit(5);
+    }
+    if (res.error) throw res.error;
+    const rows = res.data || [];
+    const own = rows.find((row) => row.owner_id);
+    const hit = own || rows[0];
+    return hit ? cacheFood(mapDbFood(hit)) : null;
   }
 
-  function preferQuery(foods, query) {
-    const q = fold(query.trim());
-    if (q.length < 2) return foods;
-    const named = foods.filter((food) => fold(food.name).includes(q));
-    return named.length ? named : foods;
+  function loggedAtFor(iso) {
+    if (iso === todayISO()) return new Date().toISOString();
+    return new Date(iso + 'T10:00:00Z').toISOString();
   }
 
-  function explainMissing(food) {
-    toast(`${food.name}: Open Food Facts nemá kcal na 100 g, takže to nepřidám.`, 3800);
+  function isMealConstraint(err) {
+    const msg = String((err && (err.message || err.details)) || '');
+    return err && (err.code === '23514' || /diary_meal_check/.test(msg));
   }
 
-  function openAdd(food) {
-    openAmount({
+  function mealConstraintToast() {
+    toast('Dopolední svačina, odpolední svačina a druhá večeře potřebují SQL v supabase/migrations/20261214_meals_and_food_display.sql. Snídaně, oběd a večeře jdou zapsat hned.', 5600);
+  }
+
+  function redirectUrl() {
+    const url = new URL(location.href);
+    url.hash = '';
+    url.search = '';
+    return url.origin + url.pathname;
+  }
+
+  function czechAuthError(err) {
+    const code = String((err && (err.code || err.error_code)) || '');
+    const msg = String((err && err.message) || '');
+    const hay = (code + ' ' + msg).toLowerCase();
+    if (code === 'password_mismatch') return 'Hesla se neshodují.';
+    if (hay.includes('invalid_credentials') || hay.includes('invalid login')) return 'E-mail nebo heslo nesedí.';
+    if (hay.includes('email_not_confirmed') || hay.includes('not confirmed')) return 'Nejdřív potvrď e-mail, pak se přihlas.';
+    if (hay.includes('user_already_exists') || hay.includes('already registered') || hay.includes('already been registered')) {
+      return 'Účet s tímhle e-mailem už existuje. Přihlas se.';
+    }
+    if (hay.includes('email_address_not_authorized')) return 'Na tuhle adresu teď nejde poslat e-mail.';
+    if (hay.includes('over_email_send_rate_limit') || hay.includes('email rate limit')) return 'E-mailů bylo moc najednou. Zkus to za chvíli.';
+    if (hay.includes('email_address_invalid') || (hay.includes('invalid') && hay.includes('email'))) return 'E-mail nevypadá správně.';
+    if (hay.includes('weak_password') || (hay.includes('password') && (hay.includes('short') || hay.includes('least') || hay.includes('6')))) {
+      return 'Heslo musí mít aspoň 6 znaků.';
+    }
+    if (hay.includes('redirect')) return 'Tahle adresa není v Supabase povolená jako návrat z e-mailu.';
+    return 'Nepovedlo se to. Zkus to znovu.';
+  }
+
+  function showAuthError(message) {
+    const error = document.getElementById('auth-error');
+    const info = document.getElementById('auth-info');
+    if (info) info.hidden = true;
+    if (!error) return;
+    error.hidden = !message;
+    error.textContent = message || '';
+  }
+
+  function showAuthInfo(message) {
+    const error = document.getElementById('auth-error');
+    const info = document.getElementById('auth-info');
+    if (error) error.hidden = true;
+    if (!info) return;
+    info.hidden = !message;
+    info.textContent = message || '';
+  }
+
+  function showAuthMode(mode) {
+    authMode = mode;
+    const titles = { login: 'Přihlášení', signup: 'Nový účet', reset: 'Zapomenuté heslo', recovery: 'Nové heslo' };
+    const leads = {
+      login: 'Deník, potraviny a cíle se ukládají k tvému účtu.',
+      signup: 'Po odeslání přijde e-mail s odkazem. Heslo má aspoň 6 znaků.',
+      reset: 'Pošleme odkaz na nové heslo. Otevři ho v tomhle prohlížeči.',
+      recovery: 'Nastav si nové heslo k tomuto účtu.',
+    };
+    const submits = { login: 'Přihlásit se', signup: 'Vytvořit účet', reset: 'Poslat odkaz', recovery: 'Uložit heslo' };
+    document.getElementById('auth-title').textContent = titles[mode];
+    document.getElementById('auth-lead').textContent = leads[mode];
+    document.getElementById('auth-form').hidden = false;
+    document.getElementById('auth-links').hidden = mode === 'recovery';
+    document.getElementById('auth-email-field').hidden = mode === 'recovery';
+    document.getElementById('auth-password-field').hidden = mode === 'reset';
+    document.getElementById('auth-password2-field').hidden = mode !== 'signup' && mode !== 'recovery';
+    document.getElementById('auth-submit').textContent = submits[mode];
+    document.getElementById('auth-submit').disabled = false;
+    const password = document.getElementById('auth-password');
+    password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    document.getElementById('auth-password-label').textContent = mode === 'recovery' ? 'Nové heslo' : 'Heslo';
+    const toggle = document.getElementById('auth-toggle');
+    const reset = document.getElementById('auth-reset');
+    if (mode === 'login') {
+      toggle.hidden = false;
+      toggle.textContent = 'Nemám účet — vytvořit';
+      reset.hidden = false;
+    } else if (mode === 'signup') {
+      toggle.hidden = false;
+      toggle.textContent = 'Už účet mám — přihlásit';
+      reset.hidden = true;
+    } else if (mode === 'reset') {
+      toggle.hidden = false;
+      toggle.textContent = 'Zpět na přihlášení';
+      reset.hidden = true;
+    }
+    showShell('auth');
+  }
+
+  function showLoading(message) {
+    document.getElementById('auth-title').textContent = message;
+    document.getElementById('auth-lead').textContent = 'Chvilku.';
+    document.getElementById('auth-form').hidden = true;
+    document.getElementById('auth-links').hidden = true;
+    showAuthError('');
+    showShell('auth');
+  }
+
+  function showShell(mode) {
+    const loggedIn = mode === 'app';
+    document.getElementById('bottom-nav').hidden = !loggedIn;
+    document.getElementById('topbar').hidden = !loggedIn;
+    if (!loggedIn) {
+      document.querySelectorAll('.screen').forEach((screen) => {
+        screen.classList.toggle('active', screen.id === 'screen-auth');
+      });
+    }
+  }
+
+  function routeFromHash() {
+    const raw = (location.hash || '').replace(/^#/, '');
+    if (!raw || raw.includes('=') || raw.includes('&')) return 'prehled';
+    if (raw === 'dnes' || raw === 'pridat') return 'prehled';
+    return APP_ROUTES.includes(raw) ? raw : 'prehled';
+  }
+
+  function cleanAuthHash() {
+    const hash = location.hash || '';
+    if (!(hash.includes('access_token') || hash.includes('error=') || hash.includes('refresh_token'))) return;
+    const route = recoveryPending ? '' : '#' + routeFromHash();
+    history.replaceState(null, '', location.pathname + location.search + route);
+  }
+
+  function navKey(name) {
+    if (name === 'zasoby' || name === 'mikro' || name === 'nastaveni') return 'vice';
+    return name;
+  }
+
+  function activeScreen() {
+    const active = document.querySelector('.screen.active');
+    return active ? active.id.replace('screen-', '') : 'prehled';
+  }
+
+  async function enterApp(session) {
+    if (!session || !session.user || recoveryPending) return;
+    if (appUserId === session.user.id && state.ready) {
+      showShell('app');
+      navigate(routeFromHash());
+      return;
+    }
+    if (activeLoad) return activeLoad;
+    activeLoad = (async () => {
+      sessionUser = session.user;
+      showLoading('Načítám deník…');
+      try {
+        await loadAll(session);
+        appUserId = session.user.id;
+        cleanAuthHash();
+        showShell('app');
+        navigate(routeFromHash());
+      } catch (err) {
+        console.warn(err);
+        state.ready = false;
+        appUserId = null;
+        showAuthMode('login');
+        showAuthError('Deník se nepodařilo načíst. Zkus to znovu.');
+      } finally {
+        activeLoad = null;
+      }
+    })();
+    return activeLoad;
+  }
+
+  function onAuth(event, session) {
+    cleanAuthHash();
+    if (recoveryPending || event === 'PASSWORD_RECOVERY') {
+      recoveryPending = true;
+      sessionUser = session ? session.user : sessionUser;
+      showAuthMode('recovery');
+      return;
+    }
+    if (!session) {
+      appUserId = null;
+      sessionUser = null;
+      state.ready = false;
+      state.diary = [];
+      state.goals = [];
+      state.pantry = [];
+      showAuthMode(authMode === 'signup' || authMode === 'reset' ? authMode : 'login');
+      if (pendingAuthError) {
+        showAuthError(pendingAuthError);
+        pendingAuthError = '';
+      }
+      return;
+    }
+    void enterApp(session);
+  }
+
+  function setRing(el, ratio) {
+    const r = Number(el.getAttribute('r')) || 46;
+    const circ = 2 * Math.PI * r;
+    const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+    el.style.strokeDasharray = String(circ);
+    el.style.strokeDashoffset = String(circ * (1 - clamped));
+  }
+
+  function paintKcalRing(kcal, goalKcal) {
+    const ring = document.getElementById('kcal-ring');
+    const wrap = document.getElementById('kcal-wrap');
+    const ratio = goalKcal ? kcal / goalKcal : 0;
+    const sameDay = ringShown && ringShown.date === state.selectedDate;
+    if (!sameDay) {
+      ring.style.transition = 'none';
+      setRing(ring, ratio);
+      void ring.getBoundingClientRect();
+      ring.style.transition = '';
+    } else {
+      setRing(ring, ratio);
+      if (kcal > ringShown.kcal) {
+        wrap.classList.remove('pulse');
+        void wrap.offsetWidth;
+        wrap.classList.add('pulse');
+      }
+    }
+    ringShown = { date: state.selectedDate, kcal };
+  }
+
+  function paintDate() {
+    const label = document.getElementById('date-pill-label');
+    if (label && state.selectedDate) label.textContent = formatLong(state.selectedDate);
+    const input = document.getElementById('date-input');
+    if (input && state.selectedDate && document.activeElement !== input) input.value = state.selectedDate;
+    const jump = document.getElementById('jump-today');
+    if (jump) jump.hidden = !state.selectedDate || state.selectedDate === todayISO();
+  }
+
+  function setSelectedDate(iso) {
+    if (!isISO(iso) || iso === state.selectedDate) return;
+    state.selectedDate = iso;
+    persistUi();
+    paintDate();
+    const name = activeScreen();
+    const draw = () => renderScreen(name);
+    if (!previewMode) void ensureDay(iso).then(draw);
+    else draw();
+  }
+
+  function waterOn(date) {
+    return round(state.water.filter((row) => row.date === date).reduce((sum, row) => sum + num(row.ml), 0));
+  }
+
+  function renderWeek() {
+    const start = weekStart(state.selectedDate);
+    const root = document.getElementById('week-days');
+    root.innerHTML = WEEKDAYS.map((label, index) => {
+      const iso = addDays(start, index);
+      const selected = iso === state.selectedDate;
+      const today = iso === todayISO();
+      const logged = dayTotals(iso).kcal > 0;
+      const dayNum = parseISO(iso).getDate();
+      return `<button type="button" class="day-btn${selected ? ' selected' : ''}${today ? ' today' : ''}${logged ? ' has-log' : ''}" data-date="${iso}" role="option" aria-selected="${selected}">
+        <span>${label}</span>
+        <span class="day-num">${dayNum}</span>
+        <span class="day-dot"></span>
+      </button>`;
+    }).join('');
+  }
+
+  function renderNutrients() {
+    const goal = goalsFor(state.selectedDate);
+    const items = [
+      ['protein', 'Bílkoviny', goal ? goal.protein_g : null],
+      ['carbs', 'Sacharidy', goal ? goal.carbs_g : null],
+      ['fat', 'Tuky', goal ? goal.fat_g : null],
+      ['fiber', 'Vláknina', goal && goal.fiber_g != null ? goal.fiber_g : FIBER_DEFAULT],
+      ['salt', 'Sůl', SALT_GOAL],
+      ['sugars', 'Cukry', SUGAR_GOAL],
+    ];
+    document.getElementById('nutrient-body').innerHTML = items.map(([key, label, target]) => {
+      const eaten = nutrientEaten(state.selectedDate, key);
+      const has = target != null && Number(target) > 0;
+      const ratio = has ? eaten / target : 0;
+      const pct = has ? Math.round(ratio * 100) : 0;
+      const shown = key === 'salt' ? round(eaten, 2) : round(eaten, 1);
+      return `<div class="nutrient">
+        <div class="n-label">${label}</div>
+        <div class="n-val">${shown} g</div>
+        <div class="mini-wrap">
+          <svg viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="ring-bg" cx="22" cy="22" r="16"></circle>
+            <circle class="ring-fg mini" cx="22" cy="22" r="16"></circle>
+          </svg>
+          <div class="mini-pct">${has ? pct + ' %' : '–'}</div>
+        </div>
+        <div class="n-goal">${has ? round(target, key === 'salt' ? 1 : 0) + ' g' : 'bez cíle'}</div>
+      </div>`;
+    }).join('');
+    document.querySelectorAll('#nutrient-body .mini').forEach((circle, index) => {
+      const target = items[index][2];
+      const eaten = nutrientEaten(state.selectedDate, items[index][0]);
+      setRing(circle, target ? eaten / target : 0);
+    });
+    document.getElementById('nutrient-card').classList.toggle('collapsed', !nutrientsOpen);
+    document.getElementById('nutrient-toggle').setAttribute('aria-expanded', nutrientsOpen ? 'true' : 'false');
+  }
+
+  function renderMeals() {
+    const box = document.getElementById('meals');
+    box.innerHTML = (KCAL.meals || []).map((meal) => {
+      const items = entriesForMeal(state.selectedDate, meal.id);
+      const kcal = round(items.reduce((sum, entry) => sum + (num(entry.kcal) || 0), 0));
+      if (mealOpen[meal.id] == null) mealOpen[meal.id] = false;
+      const open = mealOpen[meal.id];
+      const rows = items.map((entry) => {
+        const protein = entry.protein == null ? '—' : round(entry.protein, 1);
+        const carbs = entry.carbs == null ? '—' : round(entry.carbs, 1);
+        const fat = entry.fat == null ? '—' : round(entry.fat, 1);
+        return `<button type="button" class="entry" data-entry="${esc(entry.id)}">
+          <span><span class="food-name">${esc(entry.name || 'Jídlo')}</span><span class="meta">${entry.grams} g · B ${protein} · S ${carbs} · T ${fat}</span></span>
+          <span class="kcal">${entry.kcal == null ? '—' : round(entry.kcal)} kcal</span>
+        </button>`;
+      }).join('');
+      const menu = openMenu === meal.id
+        ? `<div class="meal-pop"><button type="button" class="pack-btn" data-clear-meal="${meal.id}">Smazat položky</button></div>`
+        : '';
+      return `<section class="meal${open ? ' open' : ''}" data-meal="${meal.id}">
+        <div class="meal-head">
+          <button type="button" class="collapse-head" data-toggle-meal="${meal.id}">
+            <span class="meal-emoji">${meal.emoji}</span>
+            <span class="meal-name">${esc(meal.label)}</span>
+            <span class="meal-kcal">${kcal ? kcal + ' kcal' : ''}</span>
+          </button>
+          <button type="button" class="meal-menu" data-menu="${meal.id}" aria-label="Menu ${esc(meal.label)}">⋯</button>
+          <button type="button" class="meal-add" data-add-meal="${meal.id}" aria-label="Přidat do ${esc(meal.label)}">+</button>
+        </div>
+        <div class="meal-body">${menu}${rows || '<div class="empty-meal">Zatím prázdné</div>'}</div>
+      </section>`;
+    }).join('');
+  }
+
+  function renderWater() {
+    const ml = waterOn(state.selectedDate);
+    document.getElementById('water-ml').textContent = String(ml);
+    document.getElementById('water-goal').textContent = String(WATER_GOAL);
+    document.getElementById('water-fill').style.width = Math.min(100, (ml / WATER_GOAL) * 100) + '%';
+  }
+
+  function renderPrehled() {
+    const totals = dayTotals(state.selectedDate);
+    const goal = goalsFor(state.selectedDate);
+    const burned = activityKcal(state.selectedDate);
+    const streak = streakCount();
+    paintDate();
+    renderWeek();
+    document.getElementById('eaten-kcal').textContent = String(totals.kcal);
+    document.getElementById('kcal-center-num').textContent = String(totals.kcal);
+    document.getElementById('activity-kcal').textContent = String(burned);
+    const goalEl = document.getElementById('kcal-center-goal');
+    const pctEl = document.getElementById('kcal-pct');
+    if (goal) {
+      goalEl.textContent = '/ ' + round(goal.kcal) + ' kcal';
+      pctEl.hidden = false;
+      pctEl.textContent = Math.round((totals.kcal / goal.kcal) * 100) + ' %';
+    } else {
+      goalEl.textContent = 'bez cíle';
+      pctEl.hidden = true;
+    }
+    paintKcalRing(totals.kcal, goal && goal.kcal);
+    const streakEl = document.getElementById('streak-pill');
+    streakEl.hidden = streak <= 0;
+    streakEl.textContent = `🔥 ${streak} ${dayWord(streak)}`;
+    const balance = document.getElementById('balance-line');
+    if (burned > 0) {
+      balance.hidden = false;
+      balance.textContent = `Bilance ${Math.max(0, round(totals.kcal - burned))} kcal`;
+    } else {
+      balance.hidden = true;
+    }
+    renderNutrients();
+    renderMeals();
+    renderWater();
+  }
+
+  function renderProgres() {
+    const start = weekStart(state.selectedDate);
+    const days = WEEKDAYS.map((label, index) => {
+      const iso = addDays(start, index);
+      const kcal = dayTotals(iso).kcal;
+      const goal = goalsFor(iso);
+      return { label, iso, kcal, goal: goal ? goal.kcal : 0 };
+    });
+    const max = Math.max(1, ...days.map((day) => Math.max(day.kcal, day.goal || 0)));
+    const bars = days.map((day) => {
+      const h = Math.max(4, Math.round((day.kcal / max) * 110));
+      return `<div class="bar-col"><div class="bar" style="height:${h}px"><i style="height:100%"></i></div><span>${day.label}</span></div>`;
+    }).join('');
+    const avg = round(days.reduce((sum, day) => sum + day.kcal, 0) / 7);
+    const weights = state.weights.slice().sort((a, b) => String(a.logged_on).localeCompare(String(b.logged_on))).slice(-8);
+    const weightRows = weights.map((row) => `<div class="stat-row"><span>${esc(formatDate(row.logged_on))}</span><b>${round(num(row.kg), 1)} kg</b></div>`).join('');
+    const waterWeek = days.reduce((sum, day) => sum + waterOn(day.iso), 0);
+    document.getElementById('progres-root').innerHTML = `
+      <div class="card">
+        <div class="water-title">Energie v týdnu</div>
+        <p class="note">Průměr ${avg} kcal / den</p>
+        <div class="bars">${bars}</div>
+      </div>
+      <div class="card">
+        <div class="water-title">Voda v týdnu</div>
+        <p class="note">${round(waterWeek)} ml</p>
+      </div>
+      <form class="card" id="weight-form">
+        <div class="water-title">Váha</div>
+        ${weightRows || '<p class="note">Zatím bez váhy.</p>'}
+        <label class="field">Dnešní váha (kg)
+          <input id="weight-input" inputmode="decimal" autocomplete="off" />
+        </label>
+        <button class="btn-primary" type="submit">Uložit váhu</button>
+      </form>`;
+    document.getElementById('weight-form').addEventListener('submit', (event) => { void saveWeight(event); });
+  }
+
+  async function renderJidla() {
+    const token = ++jidlaToken;
+    const query = document.getElementById('jidla-search').value || '';
+    const root = document.getElementById('jidla-root');
+    let foods;
+    if (query.trim()) foods = await searchFoods(query, 'all', 0);
+    else foods = (frequentFoods.length ? frequentFoods : bundledFoods().slice(0, 16));
+    if (token !== jidlaToken) return;
+    const head = query.trim() ? '' : '<p class="note">Nejčastější</p>';
+    root.innerHTML = head + (foods.map(foodRowHtml).join('') || '<p class="note">Nic jsem nenašel.</p>');
+  }
+
+  function renderVice() {
+    const email = sessionUser && sessionUser.email ? sessionUser.email : '';
+    document.getElementById('account-email').textContent = email ? email : '';
+  }
+
+  function renderNastaveni() {
+    const today = todayISO();
+    const goal = goalsFor(today);
+    const status = document.getElementById('goals-status');
+    if (!goal) status.textContent = 'Zatím žádný cíl. Vyplň ho a ulož — platí od dneška.';
+    else if (goal.effective_from === today) status.textContent = 'Dnešní cíl. Uložení ho přepíše.';
+    else status.textContent = `Teď platí cíl od ${formatDate(goal.effective_from)}. Uložení založí nový od dneška.`;
+    const form = document.getElementById('goals-form');
+    if (form.contains(document.activeElement)) return;
+    document.getElementById('goal-kcal').value = goal ? String(round(goal.kcal)) : '';
+    document.getElementById('goal-p').value = goal ? String(goal.protein_g) : '';
+    document.getElementById('goal-c').value = goal ? String(goal.carbs_g) : '';
+    document.getElementById('goal-f').value = goal ? String(goal.fat_g) : '';
+    document.getElementById('goal-fiber').value = goal && goal.fiber_g != null ? String(goal.fiber_g) : '';
+  }
+
+  function sortedPantry() {
+    const list = state.pantry.filter((item) => pantryLoc === 'vse' || item.loc === pantryLoc);
+    return list.slice().sort((a, b) => {
+      if (a.expiry && b.expiry && a.expiry !== b.expiry) return a.expiry < b.expiry ? -1 : 1;
+      if (a.expiry && !b.expiry) return -1;
+      if (!a.expiry && b.expiry) return 1;
+      return String(a.name).localeCompare(String(b.name), 'cs');
+    });
+  }
+
+  function renderZasoby() {
+    document.querySelectorAll('.loc-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.loc === pantryLoc);
+    });
+    const today = todayISO();
+    const soonLimit = addDays(today, 3);
+    const list = sortedPantry();
+    const root = document.getElementById('pantry-list');
+    if (!list.length) {
+      root.innerHTML = '<p class="note">Tady nic není. Přidej potravinu hledáním nebo skenem.</p>';
+      return;
+    }
+    root.innerHTML = list.map((item) => {
+      const expired = item.expiry && item.expiry < today;
+      const soon = item.expiry && !expired && item.expiry <= soonLimit;
+      const qty = `${round(item.qty, 3)} ${item.unit}`;
+      const when = item.expiry ? ` · do ${item.expiry.split('-').reverse().join('.')}` : '';
+      const loc = KCAL.locLabels[item.loc] || item.loc;
+      const badge = expired ? '<span class="badge expired">Prošlé</span>' : soon ? '<span class="badge soon">Do 3 dnů</span>' : '';
+      return `<button type="button" class="pantry-item${expired ? ' expired' : ''}${soon ? ' soon' : ''}" data-pantry="${item.id}">
+        <span><span class="food-name">${esc(item.name)}</span><span class="sub">${esc(loc)} · ${qty}${item.opened ? ' · otevřeno' : ''}${when}</span></span>
+        ${badge}
+      </button>`;
+    }).join('');
+  }
+
+  function renderMikro() {
+    const totals = dayTotals(state.selectedDate);
+    const today = state.selectedDate === todayISO();
+    document.getElementById('mikro-note').textContent = today
+      ? 'Vitaminy a minerály vs. denní orientační cíl (EFSA, dospělý muž). Není to lékařská rada.'
+      : `Vitaminy a minerály za ${formatDate(state.selectedDate)}. Není to lékařská rada.`;
+    document.getElementById('mikro-list').innerHTML = (KCAL.themes || []).map((theme) => {
+      const rows = (KCAL.targets || []).filter((target) => target.theme === theme.id).map((target) => {
+        const val = totals.micros[target.key] || 0;
+        const pct = Math.min(100, (val / target.target) * 100);
+        const valTxt = val < 10 ? round(val, 2) : round(val, 1);
+        return `<div class="nutrient-line"><strong>${esc(target.label)}</strong> ${Math.round((val / target.target) * 100)} %
+          <div class="hint">${valTxt} / ${target.target} ${target.unit}</div>
+          <div class="mini-bar"><i style="width:${pct}%"></i></div></div>`;
+      }).join('');
+      return `<section class="theme-block"><h3>${esc(theme.label)}</h3><div class="card">${rows}</div></section>`;
+    }).join('');
+  }
+
+  function renderScreen(name) {
+    paintDate();
+    if (name === 'prehled') renderPrehled();
+    else if (name === 'progres') renderProgres();
+    else if (name === 'jidla') void renderJidla();
+    else if (name === 'vice') renderVice();
+    else if (name === 'nastaveni') renderNastaveni();
+    else if (name === 'zasoby') renderZasoby();
+    else if (name === 'mikro') renderMikro();
+  }
+
+  function navigate(name) {
+    if (name === 'dnes' || name === 'pridat') name = 'prehled';
+    if (!APP_ROUTES.includes(name)) name = 'prehled';
+    openMenu = null;
+    const hash = '#' + name;
+    if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
+    document.querySelectorAll('.screen').forEach((screen) => {
+      screen.classList.toggle('active', screen.id === 'screen-' + name);
+    });
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.nav === navKey(name));
+    });
+    renderScreen(name);
+  }
+
+  function foodRowHtml(food) {
+    const src = safeImage(food.image_url);
+    const brand = food.brand ? `<span class="food-brand">${esc(food.brand)}</span>` : '';
+    const kcal = Number.isFinite(num(food.kcal)) ? `${round(num(food.kcal))} kcal` : 'kcal ?';
+    const img = src ? `<img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(src)}" />` : '';
+    return `<div class="food-line" data-pick="${esc(food.id)}" role="button" tabindex="0">
+      <span class="thumb"><span>${foodEmoji(food)}</span>${img}</span>
+      <span><span class="food-name">${esc(food.name)}</span>${brand}</span>
+      <span class="food-kcal">${kcal}</span>
+      <span class="food-plus" aria-hidden="true">+</span>
+    </div>`;
+  }
+
+  function paintChips() {
+    document.getElementById('category-chips').innerHTML = CATEGORIES.map((cat) =>
+      `<button type="button" class="chip${cat.id === foodCategory ? ' active' : ''}" data-cat="${cat.id}">${cat.label}</button>`
+    ).join('');
+  }
+
+  async function renderFoodSheet(append) {
+    const token = ++searchToken;
+    const page = searchPage;
+    const query = document.getElementById('food-search').value || '';
+    const status = document.getElementById('food-status');
+    const segs = document.getElementById('food-segs');
+    const more = document.getElementById('food-more');
+    const searching = query.trim().length > 0 || foodCategory !== 'all';
+    segs.hidden = query.trim().length > 0;
+    let foods = [];
+    if (searching) {
+      status.textContent = 'Hledám…';
+      foods = await searchFoods(query, foodCategory, page);
+      if (token !== searchToken) return;
+      status.textContent = foods.length ? '' : 'Nic jsem nenašel. Můžeš ji založit.';
+      more.hidden = foods.length < PAGE;
+    } else {
+      more.hidden = true;
+      foods = foodSegment === 'recent' ? recentFoods : frequentFoods;
+      if (!foods.length) {
+        foods = bundledFoods().slice(0, 16);
+        status.textContent = 'Zatím bez historie — ukázka z katalogu.';
+      } else status.textContent = '';
+    }
+    const html = foods.map(foodRowHtml).join('');
+    const root = document.getElementById('food-results');
+    if (append) root.insertAdjacentHTML('beforeend', html);
+    else root.innerHTML = html;
+  }
+
+  function openAddSheet(meal) {
+    if (meal) addMeal = meal;
+    addIntent = 'log';
+    searchPage = 0;
+    foodCategory = 'all';
+    document.getElementById('add-back').hidden = false;
+    document.getElementById('food-search').value = '';
+    paintChips();
+    document.getElementById('seg-frequent').classList.toggle('active', foodSegment === 'frequent');
+    document.getElementById('seg-recent').classList.toggle('active', foodSegment === 'recent');
+    void renderFoodSheet(false);
+    document.getElementById('food-search').focus();
+  }
+
+  function closeAddSheet() {
+    document.getElementById('add-back').hidden = true;
+  }
+
+  function pickFood(food) {
+    if (!food) return;
+    if (food.kcal == null || !Number.isFinite(num(food.kcal))) {
+      toast('U téhle potraviny chybí kcal na 100 g.');
+      openFoodForm({ create: false, food, barcode: food.barcode, name: food.name, brand: food.brand });
+      return;
+    }
+    closeAddSheet();
+    if (addIntent === 'pantry') openPantryForm({ create: true, food });
+    else openAmount({
       mode: 'add',
-      foodId: food.id,
       food,
+      foodId: food.id,
       grams: food.default_serving_g || 100,
       meal: addMeal,
       date: state.selectedDate,
     });
   }
 
-  function openEdit(entry) {
-    openAmount({
-      mode: 'edit',
-      entryId: entry.id,
-      foodId: entry.foodId,
-      grams: entry.grams,
-      meal: entry.meal,
-      date: entry.date,
-      name: entry.name,
-      per100: entry.per100,
-    });
+  function chipOn(id, meal) {
+    if (meal === 'svacina') return id === 'odpoledni';
+    return id === meal;
+  }
+
+  function paintMealChips() {
+    document.getElementById('meal-chips').innerHTML = (KCAL.meals || []).map((meal) =>
+      `<button type="button" data-meal="${meal.id}" class="${chipOn(meal.id, amountCtx.meal) ? 'active' : ''}">${meal.emoji} ${esc(meal.label)}</button>`
+    ).join('');
   }
 
   function openAmount(ctx) {
@@ -1034,38 +1611,31 @@
     }
     amountCtx = { ...ctx, food, per100, name };
     document.getElementById('amount-title').textContent = name;
-    document.getElementById('amount-sub').textContent =
-      `${KCAL.mealLabels[ctx.meal]} · ${formatDate(ctx.date)} · ${per100.kcal} kcal / 100 g`;
-    const input = document.getElementById('gram-input');
-    input.value = String(ctx.grams);
+    document.getElementById('amount-sub').textContent = `${round(per100.kcal)} kcal / 100 g · ${formatLong(ctx.date)}`;
+    document.getElementById('gram-input').value = String(ctx.grams);
     const pack = document.getElementById('pack-btn');
     if (food && food.package_g > 0) {
       pack.hidden = false;
-      pack.textContent = `Celé balení · ${food.package_g} g`;
-    } else {
-      pack.hidden = true;
-    }
+      pack.textContent = `Balení ${food.package_g} g`;
+    } else pack.hidden = true;
     const piece = document.getElementById('piece-btn');
     if (food && food.piece_g > 0) {
       piece.hidden = false;
-      piece.textContent = `1 kus · ${food.piece_g} g`;
-    } else {
-      piece.hidden = true;
-    }
-    const save = document.getElementById('amount-save');
-    save.textContent = ctx.mode === 'edit' ? 'Uložit' : 'Přidat';
-    save.disabled = false;
+      piece.textContent = `1 ks · ${food.piece_g} g`;
+    } else piece.hidden = true;
+    document.getElementById('quick-grams').innerHTML = [50, 100, 150, 200]
+      .map((grams) => `<button type="button" class="pack-btn" data-grams="${grams}">${grams} g</button>`)
+      .join('');
+    document.getElementById('amount-save').textContent = ctx.mode === 'edit' ? 'Uložit' : 'Zapsat';
     document.getElementById('amount-delete').hidden = ctx.mode !== 'edit';
+    paintMealChips();
     document.getElementById('amount-back').hidden = false;
     paintPreview();
-    input.focus();
-    input.select();
   }
 
   function closeAmount() {
     amountCtx = null;
-    const back = document.getElementById('amount-back');
-    if (back) back.hidden = true;
+    document.getElementById('amount-back').hidden = true;
   }
 
   function currentGrams() {
@@ -1079,42 +1649,50 @@
     const save = document.getElementById('amount-save');
     if (!amountCtx) return;
     const grams = currentGrams();
-    if (!amountCtx.per100 || grams == null) {
-      root.innerHTML = '<p class="preview-empty">Napiš gramy, ať vidíš, co to udělá.</p>';
+    if (grams == null) {
+      root.innerHTML = '<p class="note">Napiš gramy.</p>';
       save.disabled = true;
       return;
     }
     save.disabled = saving;
     const macros = totalsFromPer100(amountCtx.per100, grams);
-    const base = dayTotals(amountCtx.date, {
-      excludeId: amountCtx.mode === 'edit' ? amountCtx.entryId : null,
-    });
-    const dayKcal = round(addNum(base.kcal, macros.kcal));
-    const goal = goalsFor(amountCtx.date);
-    const dayLine = goal
-      ? `Den pak <b>${dayKcal}</b> kcal z ${round(goal.kcal)}`
-      : `Den pak <b>${dayKcal}</b> kcal, bez cíle`;
-    const gram = (value) => (value == null ? '—' : `${round(value, 1)} g`);
-    root.innerHTML = `
-      <div class="preview-kicker">${amountCtx.mode === 'edit' ? 'Po úpravě' : 'Tohle přidáš'}</div>
-      <div class="preview-kcal"><strong>${round(macros.kcal)}</strong> kcal</div>
-      <div class="preview-macros">
-        <span>B ${gram(macros.protein)}</span>
-        <span>S ${gram(macros.carbs)}</span>
-        <span>T ${gram(macros.fat)}</span>
-      </div>
-      <div class="preview-day">${dayLine}</div>`;
+    root.innerHTML = `<div class="preview-kcal"><strong>${round(macros.kcal)}</strong> kcal</div>
+      <div class="preview-macros"><span>B ${macros.protein == null ? '—' : round(macros.protein, 1)} g</span><span>S ${macros.carbs == null ? '—' : round(macros.carbs, 1)} g</span><span>T ${macros.fat == null ? '—' : round(macros.fat, 1)} g</span></div>
+      <div class="note">${esc(mealLabel(amountCtx.meal === 'svacina' ? 'odpoledni' : amountCtx.meal))}</div>`;
+  }
+
+  function entryFromFood(food, grams, meal, date, id) {
+    const snap = snapshotFromFood(food, grams);
+    return {
+      id: id || ('p' + Date.now()),
+      dbId: null,
+      date,
+      meal,
+      foodId: String(food.dbId || food.id),
+      grams,
+      name: food.name,
+      kcal: snap.kcal,
+      protein: snap.protein,
+      carbs: snap.carbs,
+      fat: snap.fat,
+      fiber: snap.fiber,
+      micros: snap.micros,
+      per100: {
+        kcal: snap.kcal_per_100g,
+        protein: snap.protein_per_100g,
+        carbs: snap.carbs_per_100g,
+        fat: snap.fat_per_100g,
+        fiber: snap.fiber_per_100g,
+        micros: snap.micros_per_100g,
+      },
+    };
   }
 
   async function commitAmount() {
     if (!amountCtx || saving) return;
     const grams = currentGrams();
-    if (grams == null) {
-      toast('Zadej gramy větší než 0.');
-      return;
-    }
-    if (grams > 20000) {
-      toast('Gramů je moc. Nejvýš 20000.');
+    if (grams == null || grams > 20000) {
+      toast(grams == null ? 'Zadej gramy větší než 0.' : 'Gramů je moc. Nejvýš 20000.');
       return;
     }
     saving = true;
@@ -1127,71 +1705,85 @@
           return;
         }
         const scaledTotals = totalsFromPer100(entry.per100, grams);
-        const { data, error } = await supabase.from('diary_entries').update({
-          grams,
-          kcal: scaledTotals.kcal,
-          protein: scaledTotals.protein,
-          carbs: scaledTotals.carbs,
-          fat: scaledTotals.fat,
-          fiber: scaledTotals.fiber,
-          micros: scaledTotals.micros,
-        }).eq('id', entry.dbId).select('*').single();
-        if (error) throw error;
-        const mapped = mapEntry(data);
-        const index = state.diary.findIndex((item) => item.id === entry.id);
-        if (index >= 0) state.diary[index] = mapped;
+        const meal = amountCtx.meal;
+        if (previewMode) {
+          Object.assign(entry, { grams, meal, ...scaledTotals });
+        } else {
+          const { data, error } = await supabase.from('diary_entries').update({
+            grams,
+            meal,
+            kcal: scaledTotals.kcal,
+            protein: scaledTotals.protein,
+            carbs: scaledTotals.carbs,
+            fat: scaledTotals.fat,
+            fiber: scaledTotals.fiber,
+            micros: scaledTotals.micros,
+          }).eq('id', entry.dbId).select('*').single();
+          if (error) throw error;
+          const mapped = mapEntry(data);
+          const index = state.diary.findIndex((item) => item.id === entry.id);
+          if (index >= 0) state.diary[index] = mapped;
+          await refreshPantry();
+        }
         closeAmount();
-        toast(`Uloženo: ${mapped.name} (${grams} g)`);
-        await refreshPantry();
-        renderActive();
+        toast('Uloženo.');
+        renderScreen(activeScreen() === 'prehled' ? 'prehled' : 'prehled');
+        navigate('prehled');
         return;
       }
       const food = amountCtx.food || foodById(amountCtx.foodId);
       if (!food || !Number.isFinite(num(food.kcal))) {
-        toast('Tahle potravina nemá kcal, takže ji nezapíšu.');
+        toast('Tahle potravina nemá kcal.');
         return;
       }
-      const foodId = await ensureFoodRow(food);
-      const fresh = foodById(foodId) || food;
-      const snap = snapshotFromFood(fresh, grams);
-      const { data, error } = await supabase.from('diary_entries').insert({
-        user_id: sessionUser.id,
-        eaten_on: amountCtx.date,
-        meal: amountCtx.meal,
-        food_id: foodId,
-        grams,
-        ...snap,
-      }).select('*').single();
-      if (error) throw error;
-      state.diary.push(mapEntry(data));
-      const meal = amountCtx.meal;
+      if (previewMode) {
+        state.diary.push(entryFromFood(food, grams, amountCtx.meal, amountCtx.date));
+      } else {
+        const foodId = await ensureFoodRow(food);
+        const fresh = foodById(foodId) || food;
+        const snap = snapshotFromFood(fresh, grams);
+        const { data, error } = await supabase.from('diary_entries').insert({
+          user_id: sessionUser.id,
+          eaten_on: amountCtx.date,
+          meal: amountCtx.meal,
+          food_id: foodId,
+          grams,
+          ...snap,
+        }).select('*').single();
+        if (error) throw error;
+        state.diary.push(mapEntry(data));
+        await refreshPantry();
+        try { await loadRecents(); } catch (_) {}
+      }
+      const mealName = mealLabel(amountCtx.meal);
       closeAmount();
-      toast(`Přidáno: ${fresh.name} (${grams} g) → ${KCAL.mealLabels[meal]}`);
-      await refreshPantry();
-      navigate('dnes');
+      toast(`Přidáno do ${mealName}.`);
+      navigate('prehled');
     } catch (err) {
       console.warn(err);
-      toast('Zápis se nepodařilo uložit.', 3400);
+      if (isMealConstraint(err)) mealConstraintToast();
+      else toast('Zápis se nepodařilo uložit.', 3400);
       document.getElementById('amount-save').disabled = false;
     } finally {
       saving = false;
     }
   }
 
-  async function deleteEntry(id, skipConfirm) {
+  async function deleteEntry(id) {
     const entry = state.diary.find((item) => item.id === id);
     if (!entry || saving) return;
-    const name = entry.name || 'položku';
-    if (!skipConfirm && !window.confirm(`Smazat „${name}“ (${entry.grams} g)?`)) return;
+    if (!window.confirm(`Smazat „${entry.name}“ (${entry.grams} g)?`)) return;
     saving = true;
     try {
-      const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
-      if (error) throw error;
+      if (!previewMode) {
+        const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
+        if (error) throw error;
+        await refreshPantry();
+      }
       state.diary = state.diary.filter((item) => item.id !== id);
       closeAmount();
       toast('Smazáno.');
-      await refreshPantry();
-      renderActive();
+      renderPrehled();
     } catch (err) {
       console.warn(err);
       toast('Smazání se nepovedlo.', 3200);
@@ -1200,51 +1792,77 @@
     }
   }
 
-  function openFoodForm(food) {
-    if (food && !food.owned) {
-      toast('Sdílenou potravinu nejde měnit. Založ si vlastní.', 3200);
-      return;
+  async function clearMeal(mealId) {
+    const items = entriesForMeal(state.selectedDate, mealId);
+    if (!items.length) return;
+    if (!window.confirm(`Smazat ${mealLabel(mealId).toLowerCase()} (${items.length})?`)) return;
+    for (const entry of items) {
+      if (!previewMode && entry.dbId) {
+        const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
+        if (error) {
+          toast('Něco se nepodařilo smazat.');
+          break;
+        }
+      }
+      state.diary = state.diary.filter((item) => item.id !== entry.id);
     }
-    foodCtx = food ? { id: food.id, dbId: food.dbId, owned: true } : { create: true };
-    document.getElementById('food-title').textContent = food ? 'Upravit potravinu' : 'Nová potravina';
-    document.getElementById('food-name').value = food ? food.name : '';
+    if (!previewMode) {
+      try { await refreshPantry(); } catch (_) {}
+    }
+    openMenu = null;
+    renderPrehled();
+  }
+
+  function openFoodForm(seed) {
+    const food = seed && seed.food;
+    const create = !food || seed.create || !food.dbId;
+    foodCtx = {
+      create,
+      id: food && food.id,
+      dbId: food && food.dbId,
+      owned: !!(food && food.owned),
+      then: seed && seed.then,
+    };
+    document.getElementById('food-title').textContent = create ? 'Nová potravina' : 'Upravit potravinu';
+    document.getElementById('food-name').value = (seed && seed.name) || (food && food.name) || '';
+    document.getElementById('food-brand').value = (seed && seed.brand) || (food && food.brand) || '';
+    document.getElementById('food-barcode').value = (seed && seed.barcode) || (food && food.barcode) || '';
     document.getElementById('food-kcal').value = food && food.kcal != null ? String(food.kcal) : '';
     document.getElementById('food-p').value = food && food.protein != null ? String(food.protein) : '';
     document.getElementById('food-c').value = food && food.carbs != null ? String(food.carbs) : '';
     document.getElementById('food-f').value = food && food.fat != null ? String(food.fat) : '';
     document.getElementById('food-pack').value = food && food.package_g ? String(food.package_g) : '';
-    document.getElementById('food-hint').textContent = 'Hodnoty na 100 g. Uloží se k tvému účtu.';
-    document.getElementById('food-delete').hidden = !(food && food.owned);
+    document.getElementById('food-hint').textContent = 'Hodnoty na 100 g. Uloží se jen k tvému účtu.';
+    document.getElementById('food-delete').hidden = !(food && food.owned && food.dbId);
     document.getElementById('food-back').hidden = false;
     document.getElementById('food-name').focus();
   }
 
   function closeFoodForm() {
     foodCtx = null;
-    const back = document.getElementById('food-back');
-    if (back) back.hidden = true;
+    document.getElementById('food-back').hidden = true;
   }
 
   function readFoodForm() {
     const name = document.getElementById('food-name').value.trim();
+    const brand = document.getElementById('food-brand').value.trim();
+    const barcode = normalizeBarcode(document.getElementById('food-barcode').value);
     const kcal = num(document.getElementById('food-kcal').value);
-    const proteinRaw = document.getElementById('food-p').value.trim();
-    const carbsRaw = document.getElementById('food-c').value.trim();
-    const fatRaw = document.getElementById('food-f').value.trim();
-    const protein = proteinRaw === '' ? 0 : num(proteinRaw);
-    const carbs = carbsRaw === '' ? 0 : num(carbsRaw);
-    const fat = fatRaw === '' ? 0 : num(fatRaw);
+    const readMacro = (id) => {
+      const raw = document.getElementById(id).value.trim();
+      return raw === '' ? 0 : num(raw);
+    };
+    const protein = readMacro('food-p');
+    const carbs = readMacro('food-c');
+    const fat = readMacro('food-f');
     const packRaw = document.getElementById('food-pack').value.trim();
     const pack = packRaw === '' ? null : num(packRaw);
     if (!name) return { error: 'Napiš název.' };
     if (!Number.isFinite(kcal) || kcal < 0 || kcal > 2000) return { error: 'kcal na 100 g dej mezi 0 a 2000.' };
-    if (![protein, carbs, fat].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) {
-      return { error: 'Makra na 100 g dej mezi 0 a 100 g.' };
-    }
-    if (pack != null && (!Number.isFinite(pack) || pack <= 0 || pack > 20000)) {
-      return { error: 'Balení zadej v gramech, nebo nech prázdné.' };
-    }
-    return { name, kcal, protein, carbs, fat, package_g: pack };
+    if (![protein, carbs, fat].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) return { error: 'Makra na 100 g dej mezi 0 a 100 g.' };
+    if (document.getElementById('food-barcode').value.trim() && !barcode) return { error: 'EAN má být 6 až 14 číslic.' };
+    if (pack != null && (!Number.isFinite(pack) || pack <= 0 || pack > 20000)) return { error: 'Balení zadej v gramech, nebo nech prázdné.' };
+    return { name, brand, barcode, kcal, protein, carbs, fat, package_g: pack };
   }
 
   async function saveFoodForm() {
@@ -1256,12 +1874,14 @@
     }
     saving = true;
     try {
-      if (foodCtx.create) {
+      if (foodCtx.create || !foodCtx.dbId) {
         const legacy = 'u' + Date.now().toString(36);
         const food = {
           id: legacy,
           legacyId: legacy,
           name: draft.name,
+          brand: draft.brand,
+          barcode: draft.barcode,
           kcal: draft.kcal,
           protein: draft.protein,
           carbs: draft.carbs,
@@ -1275,26 +1895,39 @@
           default_serving_g: 100,
           ...(draft.package_g ? { package_g: draft.package_g } : {}),
         };
-        await ensureFoodRow(food);
+        if (!previewMode) {
+          const dbId = await ensureFoodRow(food);
+          food.dbId = dbId;
+          food.id = 'db:' + dbId;
+        }
+        cacheFood(food);
+        frequentFoods.unshift(food);
         closeFoodForm();
         toast(`Uloženo: ${draft.name}`);
-        renderPridat();
+        pickFood(food);
         return;
       }
       const patch = {
         name: draft.name,
+        brand: draft.brand || null,
+        barcode: draft.barcode || null,
         kcal: draft.kcal,
         protein: draft.protein,
         carbs: draft.carbs,
         fat: draft.fat,
         package_g: draft.package_g || null,
       };
-      const { data, error } = await supabase.from('foods').update(patch).eq('id', foodCtx.dbId).select('*').single();
-      if (error) throw error;
-      rememberFood(data);
+      if (previewMode) {
+        const food = foodById(foodCtx.id) || foodById(foodCtx.dbId);
+        if (food) Object.assign(food, patch, { brand: draft.brand });
+      } else {
+        const { data, error } = await supabase.from('foods').update(patch).eq('id', foodCtx.dbId).select(foodSelect()).single();
+        if (error) throw error;
+        cacheFood(mapDbFood(data));
+      }
       closeFoodForm();
       toast(`Upraveno: ${draft.name}`);
-      renderActive();
+      renderScreen(activeScreen());
     } catch (err) {
       console.warn(err);
       toast('Potravinu se nepodařilo uložit.', 3200);
@@ -1304,517 +1937,226 @@
   }
 
   async function deleteCustomFood() {
-    if (!foodCtx || !foodCtx.owned || saving) return;
+    if (!foodCtx || !foodCtx.dbId || saving) return;
     const food = foodById(foodCtx.dbId) || foodById(foodCtx.id);
-    if (!food) return;
-    const used = state.diary.some((entry) => entry.foodId === String(food.dbId) || entry.foodId === food.id);
-    if (used) {
-      toast('Nejdřív ji smaž z deníku — pořád je v nějakém dni.', 3400);
-      return;
-    }
-    if (!window.confirm(`Smazat potravinu „${food.name}“?`)) return;
+    if (!food || !window.confirm(`Smazat potravinu „${food.name}“?`)) return;
     saving = true;
     try {
-      const { error } = await supabase.from('foods').delete().eq('id', food.dbId);
-      if (error) throw error;
-      dbFoods = dbFoods.filter((row) => row.id !== food.dbId);
+      if (!previewMode) {
+        const { error } = await supabase.from('foods').delete().eq('id', food.dbId);
+        if (error) throw error;
+      }
       closeFoodForm();
       toast('Potravina smazaná.');
-      renderPridat();
     } catch (err) {
       console.warn(err);
-      toast('Nejde smazat. Ještě je v zásobách nebo v receptu.', 3600);
+      toast('Nejde smazat. Ještě je v deníku, zásobách nebo receptu.', 3600);
     } finally {
       saving = false;
     }
   }
 
-  async function applyBarcode(code) {
-    const cleaned = normalizeBarcode(code);
-    if (!cleaned) {
-      toast('Zadej nebo naskenuj EAN.');
+  function openPantryForm(ctx) {
+    pantryCtx = ctx;
+    const food = ctx.food || null;
+    const item = ctx.item || null;
+    document.getElementById('pantry-title').textContent = item ? 'Upravit zásobu' : 'Nová zásoba';
+    document.getElementById('pantry-sub').textContent = (food && food.name) || (item && item.name) || '';
+    document.getElementById('pantry-loc').value = (item && item.loc) || 'lednice';
+    document.getElementById('pantry-qty').value = item ? String(item.qty) : '1';
+    document.getElementById('pantry-unit').value = (item && item.unit) || 'ks';
+    document.getElementById('pantry-expiry').value = (item && item.expiry) || '';
+    document.getElementById('pantry-opened').checked = !!(item && item.opened);
+    document.getElementById('pantry-delete').hidden = !item;
+    document.getElementById('pantry-back').hidden = false;
+  }
+
+  function closePantryForm() {
+    pantryCtx = null;
+    document.getElementById('pantry-back').hidden = true;
+  }
+
+  async function savePantry() {
+    if (!pantryCtx || saving) return;
+    const qty = num(document.getElementById('pantry-qty').value);
+    const unit = document.getElementById('pantry-unit').value;
+    const loc = document.getElementById('pantry-loc').value;
+    const expiry = document.getElementById('pantry-expiry').value;
+    const opened = document.getElementById('pantry-opened').checked;
+    if (!Number.isFinite(qty) || qty < 0 || qty > 100000) {
+      toast('Množství zadej od 0 do 100000.');
       return;
     }
-    document.getElementById('barcode').value = cleaned;
-    const local = findByBarcode(cleaned);
-    if (local) {
-      toast('Načteno: ' + local.name);
-      openAdd(local);
+    if (!['g', 'ml', 'ks'].includes(unit) || !['lednice', 'mrazak', 'spiz'].includes(loc)) return;
+    if (expiry && !isISO(expiry)) {
+      toast('Datum spotřeby nesedí.');
       return;
     }
-    if (barcodeAbort) barcodeAbort.abort();
-    const controller = new AbortController();
-    barcodeAbort = controller;
-    toast('Hledám kód v Open Food Facts…', 2200);
+    saving = true;
     try {
-      const food = await fetchOffByCode(cleaned, controller.signal);
-      if (controller.signal.aborted) return;
-      if (!food) {
-        toast('V Open Food Facts ten kód není.', 3200);
-        return;
-      }
-      if (food.kcal == null) {
-        explainMissing(food);
-        return;
-      }
-      sessionFoods.set(food.id, food);
-      toast('Načteno: ' + food.name);
-      openAdd(food);
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      toast('Open Food Facts teď neodpovídá. Zkus to za chvíli.', 3400);
-    }
-  }
-
-  function stopScan() {
-    scanning = false;
-    if (detectTimer) {
-      clearInterval(detectTimer);
-      detectTimer = null;
-    }
-    if (zxingControls && typeof zxingControls.stop === 'function') {
-      try { zxingControls.stop(); } catch (_) {}
-      zxingControls = null;
-    }
-    if (zxingReader && typeof zxingReader.reset === 'function') {
-      try { zxingReader.reset(); } catch (_) {}
-    }
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((track) => track.stop());
-      mediaStream = null;
-    }
-    const video = document.getElementById('scan-video');
-    if (video) video.srcObject = null;
-    const panel = document.getElementById('scan-panel');
-    if (panel) panel.hidden = true;
-    const btn = document.getElementById('barcode-scan');
-    if (btn) btn.disabled = false;
-  }
-
-  function loadZXing() {
-    if (window.ZXing) return Promise.resolve(window.ZXing);
-    if (zxingLoading) return zxingLoading;
-    zxingLoading = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
-      script.async = true;
-      script.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error('ZXing chybí')));
-      script.onerror = () => reject(new Error('CDN ZXing se nenačetla (potřebuje síť)'));
-      document.head.appendChild(script);
-    });
-    return zxingLoading;
-  }
-
-  async function startNativeDetect(video) {
-    const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
-    let detector;
-    try {
-      detector = new BarcodeDetector({ formats });
-    } catch (_) {
-      detector = new BarcodeDetector();
-    }
-    detectTimer = setInterval(async () => {
-      if (!scanning) return;
-      try {
-        const codes = await detector.detect(video);
-        if (codes && codes.length) {
-          const raw = codes[0].rawValue;
-          stopScan();
-          applyBarcode(raw);
+      if (pantryCtx.item) {
+        const patch = { loc, quantity: qty, unit, expiry: expiry || null, opened };
+        if (previewMode) Object.assign(pantryCtx.item, patch, { qty, expiry: expiry || '' });
+        else {
+          const { error } = await supabase.from('pantry_items').update(patch).eq('id', pantryCtx.item.id);
+          if (error) throw error;
+          await refreshPantry();
         }
-      } catch (_) {
-        /* frame skip */
-      }
-    }, 280);
-  }
-
-  async function startZXingDecode(video) {
-    const ZXing = await loadZXing();
-    zxingReader = new ZXing.BrowserMultiFormatReader();
-    const constraints = { audio: false, video: { facingMode: { ideal: 'environment' } } };
-    zxingControls = await zxingReader.decodeFromConstraints(constraints, video, (result, err) => {
-      if (!scanning) return;
-      if (result && result.getText) {
-        const text = result.getText();
-        stopScan();
-        applyBarcode(text);
-        return;
-      }
-      if (err && ZXing.NotFoundException && err instanceof ZXing.NotFoundException) return;
-    });
-  }
-
-  async function startScan() {
-    if (scanning) return;
-    if (!window.isSecureContext && location.protocol !== 'http:') {
-      toast('Kamera potřebuje HTTPS (nebo localhost). Teď použij opsání EAN nebo fotku níž.', 3800);
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      toast('Kamera v tomhle prohlížeči nejde. Opsat EAN nebo fotka níž.', 3200);
-      return;
-    }
-    const panel = document.getElementById('scan-panel');
-    const video = document.getElementById('scan-video');
-    const btn = document.getElementById('barcode-scan');
-    panel.hidden = false;
-    btn.disabled = true;
-    scanning = true;
-    toast('Spouštím kameru…', 1200);
-    try {
-      if ('BarcodeDetector' in window) {
-        mediaStream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' } },
-        });
-        video.srcObject = mediaStream;
-        await video.play();
-        await startNativeDetect(video);
       } else {
-        await startZXingDecode(video);
-      }
-    } catch (err) {
-      console.warn(err);
-      stopScan();
-      const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
-      toast(
-        denied
-          ? 'Přístup ke kameře zamítnut — opsat EAN nebo přečíst fotku tady v telefonu.'
-          : 'Kameru se nepodařilo spustit — opsat EAN nebo fotka níž.',
-        3600
-      );
-    }
-  }
-
-  async function decodeImageFile(file) {
-    if (!file) return;
-    const preview = document.getElementById('photo-preview');
-    const thumb = document.getElementById('photo-thumb');
-    const status = document.getElementById('photo-status');
-    const url = URL.createObjectURL(file);
-    thumb.src = url;
-    preview.hidden = false;
-    status.textContent = 'Čtu kód jen u tebe…';
-    try {
-      if ('BarcodeDetector' in window) {
-        const bmp = await createImageBitmap(file);
-        const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
-        const codes = await detector.detect(bmp);
-        if (bmp.close) bmp.close();
-        if (codes && codes.length) {
-          status.textContent = 'Hotovo.';
-          applyBarcode(codes[0].rawValue);
-          return;
+        const food = pantryCtx.food;
+        if (!food) throw new Error('missing food');
+        if (previewMode) {
+          state.pantry.push({
+            id: Date.now(),
+            foodId: food.id,
+            name: food.name,
+            brand: food.brand || '',
+            loc,
+            qty,
+            unit,
+            expiry: expiry || '',
+            opened,
+          });
+        } else {
+          const foodId = await ensureFoodRow(food);
+          const { error } = await supabase.from('pantry_items').insert({
+            user_id: sessionUser.id,
+            food_id: foodId,
+            loc,
+            quantity: qty,
+            unit,
+            expiry: expiry || null,
+            opened,
+          });
+          if (error) throw error;
+          await refreshPantry();
         }
       }
-      const ZXing = await loadZXing();
-      const reader = new ZXing.BrowserMultiFormatReader();
-      const result = await reader.decodeFromImageUrl(url);
-      if (result && result.getText) {
-        status.textContent = 'Hotovo.';
-        applyBarcode(result.getText());
-        return;
-      }
-      status.textContent = 'Nepřečteno.';
-      toast('Kód na fotce se nepodařilo přečíst — zkus ostřejší foto nebo opsat číslo.', 3600);
+      closePantryForm();
+      toast('Zásoba uložená.');
+      navigate('zasoby');
     } catch (err) {
       console.warn(err);
-      status.textContent = 'Nepřečteno.';
-      toast('Kód na fotce se nepodařilo přečíst — zkus ostřejší foto nebo opsat číslo.', 3600);
+      toast('Zásobu se nepodařilo uložit.', 3200);
     } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 8000);
+      saving = false;
     }
   }
 
-  function renderWeek() {
-    const start = weekStart(state.selectedDate);
-    const root = document.getElementById('week-days');
-    root.innerHTML = WEEKDAYS.map((label, index) => {
-      const iso = addDays(start, index);
-      const kcal = dayTotals(iso).kcal;
-      const goal = goalsFor(iso);
-      const status = dayBand(kcal, goal && goal.kcal);
-      const selected = iso === state.selectedDate;
-      return `<button type="button" class="day-btn${selected ? ' selected' : ''}" data-date="${iso}" role="option" aria-selected="${selected}" aria-label="${label} ${formatDate(iso)}, ${kcal} kcal, ${bandLabel(status.band)}">
-        <span class="mini-ring" aria-hidden="true">
-          <svg viewBox="0 0 32 32">
-            <circle class="track" cx="16" cy="16" r="${RING_R}"></circle>
-            <circle class="fg ${status.band}" data-fill="${status.fill}" cx="16" cy="16" r="${RING_R}"></circle>
-          </svg>
-        </span>
-        <span class="lbl">${label}</span>
-      </button>`;
-    }).join('');
-    root.querySelectorAll('.fg').forEach((circle) => {
-      setRing(circle, Number(circle.getAttribute('data-fill')));
-    });
-    root.querySelectorAll('.day-btn').forEach((btn) => {
-      btn.addEventListener('click', () => setSelectedDate(btn.getAttribute('data-date')));
-    });
-  }
-
-  function renderDnes() {
-    const totals = dayTotals(state.selectedDate);
-    const goal = goalsFor(state.selectedDate);
-    const status = dayBand(totals.kcal, goal && goal.kcal);
-    const today = state.selectedDate === todayISO();
-    paintDate();
-    renderWeek();
-    document.getElementById('day-heading').textContent = today ? 'Dnes' : formatDate(state.selectedDate);
-    const blurb = document.getElementById('day-blurb');
-    const setGoals = document.getElementById('set-goals');
-    if (!goal) {
-      blurb.textContent = today
-        ? 'Cíle ještě nemáš. Bez nich uvidíš, co jsi snědl, ale kroužek se nebarví podle cíle.'
-        : 'Pro tenhle den není nastavený cíl.';
-      if (setGoals) setGoals.hidden = false;
-    } else {
-      blurb.textContent = today
-        ? `Cíl ${round(goal.kcal)} kcal. Makra níž, jídla ve slotech.`
-        : 'Jiný den. Můžeš dopsat, co už bylo, nebo si jídlo naplánovat.';
-      if (setGoals) setGoals.hidden = true;
-    }
-    document.getElementById('kcal-total').textContent = String(totals.kcal);
-    document.getElementById('kcal-goal').textContent = goal ? `z ${round(goal.kcal)}` : 'bez cíle';
-    const ring = document.getElementById('kcal-ring');
-    ring.classList.remove('under', 'met', 'over', 'high', 'logged', 'none');
-    ring.classList.add(status.band);
-    setRing(ring, goal ? totals.kcal / goal.kcal : status.fill);
-
-    const macros = [
-      ['p', 'Bílkoviny', totals.protein, goal ? goal.protein_g : null],
-      ['c', 'Sacharidy', totals.carbs, goal ? goal.carbs_g : null],
-      ['f', 'Tuky', totals.fat, goal ? goal.fat_g : null],
-    ];
-    if (goal && goal.fiber_g != null) macros.push(['fiber', 'Vláknina', totals.fiber, goal.fiber_g]);
-    document.getElementById('macros').innerHTML = macros
-      .map(([cls, label, val, target]) => {
-        const hasTarget = target != null && Number.isFinite(Number(target));
-        const pct = hasTarget && target > 0 ? Math.min(100, (val / target) * 100) : 0;
-        const nums = hasTarget ? `${round(val)}/${round(target)} g` : `${round(val)} g`;
-        return `<div class="macro-row">
-          <div>${label}</div>
-          <div class="bar"><div class="fill ${cls}" style="width:${pct}%"></div></div>
-          <div class="nums">${nums}</div>
-        </div>`;
-      })
-      .join('');
-
-    const slots = ['snidane', 'obed', 'svacina', 'vecere'];
-    const box = document.getElementById('meals');
-    const dayEntries = entriesOn(state.selectedDate);
-    box.innerHTML = slots
-      .map((slot) => {
-        const items = dayEntries.filter((entry) => entry.meal === slot);
-        let mealKcal = 0;
-        const rows = items
-          .map((entry) => {
-            const name = esc(entry.name || 'Neznámá potravina');
-            const kcal = entry.kcal == null ? null : round(num(entry.kcal));
-            const protein = entry.protein == null ? null : round(num(entry.protein), 1);
-            const carbs = entry.carbs == null ? null : round(num(entry.carbs), 1);
-            const fat = entry.fat == null ? null : round(num(entry.fat), 1);
-            if (kcal != null) mealKcal += kcal;
-            const bit = (label, value) => `${label} ${value == null ? '—' : value}`;
-            return `<div class="food-row" data-entry="${esc(entry.id)}">
-              <div class="food-main">
-                <div>${name}</div>
-                <div class="meta">${entry.grams} g · ${bit('B', protein)} · ${bit('S', carbs)} · ${bit('T', fat)}</div>
-              </div>
-              <div class="food-side">
-                <div class="kcal">${kcal == null ? '—' : kcal} kcal</div>
-              </div>
-              <div class="row-pop" hidden>
-                <button type="button" class="pop-rect edit" data-pop-edit="${esc(entry.id)}">Upravit</button>
-                <button type="button" class="pop-rect del" data-pop-del="${esc(entry.id)}">Smazat</button>
-              </div>
-            </div>`;
-          })
-          .join('');
-        return `<section class="card meal-card" data-meal="${slot}">
-          <div class="meal-head">
-            <h3>${KCAL.mealLabels[slot]}</h3>
-            <div class="meal-kcal">${mealKcal} kcal</div>
-          </div>
-          ${rows || '<div class="note empty-meal">Zatím prázdné.</div>'}
-          <button class="add-slot" type="button" data-add-meal="${slot}">+ Přidat jídlo</button>
-        </section>`;
-      })
-      .join('');
-
-    box.querySelectorAll('[data-add-meal]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        addMeal = btn.getAttribute('data-add-meal');
-        navigate('pridat');
-      });
-    });
-    box.querySelectorAll('.food-row').forEach((row) => bindRowHold(row));
-    box.querySelectorAll('[data-pop-edit]').forEach((btn) => {
-      btn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        hideRowActions();
-        const entry = state.diary.find((item) => item.id === btn.getAttribute('data-pop-edit'));
-        if (entry) openEdit(entry);
-      });
-    });
-    box.querySelectorAll('[data-pop-del]').forEach((btn) => {
-      btn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        hideRowActions();
-        void deleteEntry(btn.getAttribute('data-pop-del'));
-      });
-    });
-  }
-
-  function hideRowActions() {
-    document.querySelectorAll('.row-pop').forEach((pop) => {
-      pop.hidden = true;
-    });
-    document.querySelectorAll('.food-row.armed').forEach((row) => row.classList.remove('armed'));
-  }
-
-  function showRowActions(row) {
-    hideRowActions();
-    const pop = row.querySelector('.row-pop');
-    if (!pop) return;
-    pop.hidden = false;
-    row.classList.add('armed');
-  }
-
-  function cancelHold() {
-    if (hold && hold.timer) clearTimeout(hold.timer);
-    hold = null;
-  }
-
-  function bindRowHold(row) {
-    row.addEventListener('pointerdown', (event) => {
-      if (event.target.closest('.row-pop')) return;
-      if (row.classList.contains('armed')) {
-        hideRowActions();
-        return;
+  async function deletePantry() {
+    if (!pantryCtx || !pantryCtx.item || saving) return;
+    if (!window.confirm('Smazat tuhle zásobu?')) return;
+    saving = true;
+    try {
+      if (!previewMode) {
+        const { error } = await supabase.from('pantry_items').delete().eq('id', pantryCtx.item.id);
+        if (error) throw error;
+        await refreshPantry();
+      } else {
+        state.pantry = state.pantry.filter((item) => item.id !== pantryCtx.item.id);
       }
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      cancelHold();
-      const gen = ++pressSerial;
-      const timer = setTimeout(() => {
-        if (!hold || hold.gen !== gen) return;
-        hold = null;
-        showRowActions(row);
-        if (navigator.vibrate) {
-          try { navigator.vibrate(12); } catch (_) {}
-        }
-      }, 500);
-      hold = { gen, timer, x: event.clientX, y: event.clientY, row };
-      try { row.setPointerCapture(event.pointerId); } catch (_) {}
-    });
-    row.addEventListener('pointermove', (event) => {
-      if (!hold || hold.row !== row) return;
-      if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 12) cancelHold();
-    });
-    const end = (event) => {
-      if (hold && hold.row === row) cancelHold();
-      try { row.releasePointerCapture(event.pointerId); } catch (_) {}
-    };
-    row.addEventListener('pointerup', end);
-    row.addEventListener('pointercancel', end);
-    row.addEventListener('contextmenu', (event) => event.preventDefault());
+      closePantryForm();
+      toast('Zásoba smazaná.');
+      renderZasoby();
+    } catch (err) {
+      console.warn(err);
+      toast('Smazání se nepovedlo.', 3200);
+    } finally {
+      saving = false;
+    }
   }
 
-  function renderMikro() {
-    const totals = dayTotals(state.selectedDate);
-    const today = state.selectedDate === todayISO();
-    const when = formatDate(state.selectedDate).replace(/\.\s*$/, '');
-    document.getElementById('mikro-note').textContent = today
-      ? 'Vitaminy a minerály vs. denní orientační cíl (EFSA, dospělý muž). Není to lékařská rada — jen přehled, co dnes jsi pokryl.'
-      : `Vitaminy a minerály za ${when}. Není to lékařská rada — jen přehled, co ten den vyšlo.`;
-    const root = document.getElementById('mikro-list');
-    root.innerHTML = KCAL.themes
-      .map((theme) => {
-        const nutrients = KCAL.targets.filter((target) => target.theme === theme.id);
-        const rows = nutrients
-          .map((target) => {
-            const val = totals.micros[target.key] || 0;
-            const pct = (val / target.target) * 100;
-            const pctShow = Math.min(999, Math.round(pct));
-            const bar = Math.min(100, pct);
-            let cls = 'low';
-            if (pct >= 85) cls = 'ok';
-            else if (pct >= 45) cls = 'mid';
-            const valTxt = val < 10 ? round(val, 2) : round(val, 1);
-            return `<div class="nutrient">
-              <div><strong>${target.label}</strong></div>
-              <div class="pct ${cls}">${pctShow}%</div>
-              <div class="hint">${target.hint} · ${valTxt} / ${target.target} ${target.unit}</div>
-              <div class="mini-bar"><i style="width:${bar}%"></i></div>
-            </div>`;
-          })
-          .join('');
-        return `<section class="theme-block">
-          <h3><span class="theme-dot ${theme.id}"></span>${theme.label}</h3>
-          <div class="card" style="padding-top:4px;padding-bottom:4px">${rows}</div>
-        </section>`;
-      })
-      .join('');
-  }
-
-  function renderZasoby() {
-    document.querySelectorAll('.loc-tab').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.loc === pantryLoc);
-    });
-    const list = state.pantry.filter((item) => item.loc === pantryLoc);
-    const root = document.getElementById('pantry-list');
-    if (!list.length) {
-      root.innerHTML = '<p class="note">Tady nic není.</p>';
+  async function addWater(ml) {
+    const date = state.selectedDate;
+    if (previewMode) {
+      state.water.push({ id: 'w' + Date.now(), date, ml });
+      renderWater();
       return;
     }
-    const soonLimit = addDays(todayISO(), 4);
-    root.innerHTML = list
-      .map((item) => {
-        const name = esc(item.name || 'Neznámá potravina');
-        const soon = item.expiry && item.expiry <= soonLimit;
-        const qty = item.unit === 'ks'
-          ? `${round(item.qty, 3)} ks`
-          : item.unit === 'ml'
-            ? `${round(item.qty, 3)} ml`
-            : `${round(item.qty, 3)} g`;
-        const expiry = item.expiry && isISO(item.expiry)
-          ? ` · do ${item.expiry.split('-').reverse().join('.')}`
-          : '';
-        return `<div class="pantry-item">
-          <div>
-            <div>${name}</div>
-            <div class="sub">${qty}${item.opened ? ' · otevřeno' : ''}${expiry}</div>
-          </div>
-          <div><span class="badge ${soon ? 'soon' : ''}">${soon ? 'brzy' : KCAL.locLabels[item.loc]}</span></div>
-        </div>`;
-      })
-      .join('');
-  }
-
-  function fillGoalForm(goal) {
-    document.getElementById('goal-kcal').value = goal ? String(round(goal.kcal)) : '';
-    document.getElementById('goal-p').value = goal ? String(goal.protein_g) : '';
-    document.getElementById('goal-c').value = goal ? String(goal.carbs_g) : '';
-    document.getElementById('goal-f').value = goal ? String(goal.fat_g) : '';
-    document.getElementById('goal-fiber').value = goal && goal.fiber_g != null ? String(goal.fiber_g) : '';
-  }
-
-  function renderNastaveni() {
-    const today = todayISO();
-    const goal = goalsFor(today);
-    const status = document.getElementById('goals-status');
-    const email = sessionUser && sessionUser.email ? sessionUser.email : '';
-    document.getElementById('account-email').textContent = email ? `Přihlášený e-mail: ${email}` : '';
-    if (!goal) {
-      status.textContent = 'Zatím žádný cíl. Vyplň ho a ulož — platí od dneška.';
-    } else if (goal.effective_from === today) {
-      status.textContent = 'Dnešní cíl. Uložení ho přepíše.';
-    } else {
-      status.textContent = `Teď platí cíl od ${formatDate(goal.effective_from)}. Uložení založí nový cíl od dneška, starší dny zůstanou.`;
+    const { data, error } = await supabase.from('water_logs').insert({
+      user_id: sessionUser.id,
+      ml,
+      logged_at: loggedAtFor(date),
+    }).select('id, logged_at, ml').single();
+    if (error) {
+      toast('Vodu se nepodařilo zapsat.');
+      return;
     }
-    const form = document.getElementById('goals-form');
-    if (form.contains(document.activeElement)) return;
-    fillGoalForm(goal);
+    state.water.push({ id: data.id, date: pragueDate(data.logged_at), ml: num(data.ml) });
+    renderWater();
+  }
+
+  async function removeWater() {
+    const rows = state.water.filter((row) => row.date === state.selectedDate);
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    if (!previewMode) {
+      const { error } = await supabase.from('water_logs').delete().eq('id', last.id);
+      if (error) {
+        toast('Dávku se nepodařilo ubrat.');
+        return;
+      }
+    }
+    state.water = state.water.filter((row) => row.id !== last.id);
+    renderWater();
+  }
+
+  function renderActivity() {
+    const list = activities[state.selectedDate] || [];
+    document.getElementById('activity-list').innerHTML = PRESETS.map((preset) =>
+      `<button type="button" class="preset" data-preset="${esc(preset.name)}" data-kcal="${preset.kcal}"><span>${esc(preset.name)}</span><span>${preset.kcal} kcal</span></button>`
+    ).join('') + list.map((item) =>
+      `<div class="activity-row"><span>${esc(item.name)} · ${item.kcal} kcal</span><button type="button" data-del-act="${esc(item.id)}">Smazat</button></div>`
+    ).join('');
+  }
+
+  function openActivity() {
+    renderActivity();
+    document.getElementById('activity-back').hidden = false;
+  }
+
+  function addActivity(name, kcal) {
+    const n = num(kcal);
+    if (!name || !Number.isFinite(n) || n <= 0 || n > 5000) {
+      toast('Napiš název a kcal větší než 0.');
+      return;
+    }
+    const date = state.selectedDate;
+    activities[date] = activities[date] || [];
+    activities[date].push({ id: 'a' + Date.now(), name: String(name).slice(0, 40), kcal: round(n) });
+    saveActivities();
+    renderActivity();
+    if (activeScreen() === 'prehled') renderPrehled();
+    toast('Aktivita zapsaná. Drží se jen v tomhle prohlížeči.');
+  }
+
+  async function saveWeight(event) {
+    event.preventDefault();
+    const kg = num(document.getElementById('weight-input').value);
+    if (!Number.isFinite(kg) || kg <= 0 || kg > 500) {
+      toast('Váhu zadej v kg.');
+      return;
+    }
+    const date = todayISO();
+    if (previewMode) {
+      state.weights = state.weights.filter((row) => row.logged_on !== date);
+      state.weights.push({ id: Date.now(), logged_on: date, kg });
+      renderProgres();
+      toast('Váha uložená.');
+      return;
+    }
+    const { data, error } = await supabase.from('weight_logs').upsert({
+      user_id: sessionUser.id,
+      logged_on: date,
+      kg: round(kg, 1),
+    }, { onConflict: 'user_id,logged_on' }).select('id, logged_on, kg').single();
+    if (error) {
+      toast('Váhu se nepodařilo uložit.');
+      return;
+    }
+    state.weights = state.weights.filter((row) => row.logged_on !== data.logged_on).concat(data);
+    renderProgres();
+    toast('Váha uložená.');
   }
 
   function readGoalsForm() {
@@ -1846,24 +2188,21 @@
       return;
     }
     const today = todayISO();
+    if (previewMode) {
+      const current = state.goals.find((row) => row.effective_from === today);
+      if (current) Object.assign(current, parsed);
+      else state.goals.push({ id: Date.now(), effective_from: today, ...parsed });
+      toast('Cíle uložené.');
+      renderNastaveni();
+      return;
+    }
     const current = state.goals.find((row) => row.effective_from === today);
     saving = true;
     document.getElementById('goals-save').disabled = true;
     try {
-      const payload = {
-        kcal: parsed.kcal,
-        protein_g: parsed.protein_g,
-        carbs_g: parsed.carbs_g,
-        fat_g: parsed.fat_g,
-        fiber_g: parsed.fiber_g,
-      };
       const result = current
-        ? await supabase.from('user_goals').update(payload).eq('id', current.id).select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').single()
-        : await supabase.from('user_goals').insert({
-          ...payload,
-          user_id: sessionUser.id,
-          effective_from: today,
-        }).select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').single();
+        ? await supabase.from('user_goals').update(parsed).eq('id', current.id).select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').single()
+        : await supabase.from('user_goals').insert({ ...parsed, user_id: sessionUser.id, effective_from: today }).select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').single();
       if (result.error) throw result.error;
       const mapped = mapGoal(result.data);
       state.goals = state.goals.filter((row) => row.id !== mapped.id).concat(mapped);
@@ -1878,168 +2217,621 @@
     }
   }
 
-  function foodCard(food, remote) {
-    const pack = food.package_g ? ` · balení ${food.package_g} g` : '';
-    const own = food.owned ? (food.off ? ' · tvoje z Open Food Facts' : ' · vlastní') : '';
-    const source = remote ? ' · Open Food Facts' : own;
-    const missing = food.kcal == null || !Number.isFinite(num(food.kcal));
-    const kcal = missing ? 'bez kcal' : `${food.kcal} kcal/100 g`;
-    const macros = missing
-      ? 'Open Food Facts u tohohle nemá výživu na 100 g'
-      : `B ${food.protein == null ? '—' : food.protein} · S ${food.carbs == null ? '—' : food.carbs} · T ${food.fat == null ? '—' : food.fat}${pack}${source}`;
-    const attr = remote ? `data-off="${esc(food.id)}"` : `data-food="${esc(food.id)}"`;
-    const edit = !remote && food.owned
-      ? `<button type="button" class="food-edit-link" data-edit-food="${esc(food.id)}">Upravit</button>`
-      : '';
-    return `<div class="food-pick-row">
-      <button type="button" class="food-pick${remote ? ' off' : ''}${missing ? ' missing' : ''}" ${attr}>
-        <div>${esc(food.name)}</div>
-        <div class="right">${kcal}</div>
-        <div class="sub">${macros}</div>
-      </button>
-      ${edit}
-    </div>`;
+  function offerCreate(code, partial) {
+    stopScan();
+    openFoodForm({
+      create: true,
+      barcode: code,
+      name: partial && partial.name,
+      brand: partial && partial.brand,
+      then: scanIntent,
+    });
   }
 
-  function paintFoodList(remote) {
-    const query = fold(document.getElementById('food-search').value || '');
-    const local = catalog().filter((food) => {
-      if (!query) return true;
-      return fold(`${food.name} ${food.brand || ''}`).includes(query);
-    });
-    const known = new Set(local.map((food) => food.barcode).filter(Boolean));
-    const extra = (remote || []).filter((food) => food.barcode && !known.has(food.barcode));
-    extra.forEach((food) => shownOff.set(food.id, food));
-    const root = document.getElementById('food-results');
-    if (!local.length && !extra.length) {
-      root.innerHTML = query.length >= 2
-        ? '<p class="note">Nic v katalogu. Když Open Food Facts něco najde, objeví se to tady.</p>'
-        : '<p class="note">Nic takového nemám. Přidej si vlastní potravinu.</p>';
+  async function applyBarcode(code) {
+    const cleaned = normalizeBarcode(code);
+    if (!cleaned) {
+      toast('Zadej nebo naskenuj EAN (6–14 číslic).');
       return;
     }
-    root.innerHTML = local.map((food) => foodCard(food, false)).join('')
-      + extra.map((food) => foodCard(food, true)).join('');
-    root.querySelectorAll('[data-food]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const food = foodById(btn.dataset.food);
-        if (food) openAdd(food);
-      });
-    });
-    root.querySelectorAll('[data-off]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const food = shownOff.get(btn.dataset.off) || sessionFoods.get(btn.dataset.off) || foodById(btn.dataset.off);
-        if (!food) return;
-        if (food.kcal == null) {
-          explainMissing(food);
-          return;
-        }
-        sessionFoods.set(food.id, food);
-        openAdd(food);
-      });
-    });
-    root.querySelectorAll('[data-edit-food]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const food = foodById(btn.getAttribute('data-edit-food'));
-        if (food) openFoodForm(food);
-      });
-    });
-  }
-
-  function scheduleOff(query) {
-    clearTimeout(offTimer);
-    const trimmed = query.trim();
-    const status = document.getElementById('off-status');
-    if (trimmed.length < 2) {
-      if (offAbort) offAbort.abort();
-      offHits = [];
-      offFor = '';
-      if (status) status.textContent = '';
-      return;
-    }
-    if (status) status.textContent = 'Hledám v Open Food Facts…';
-    offTimer = setTimeout(() => { runOff(trimmed); }, 350);
-  }
-
-  async function runOff(query) {
-    const token = ++offToken;
-    if (offAbort) offAbort.abort();
-    const controller = new AbortController();
-    offAbort = controller;
-    const status = document.getElementById('off-status');
+    document.getElementById('barcode').value = cleaned;
+    toast('Hledám kód…', 1600);
     try {
-      const foods = preferQuery(await searchOff(query, controller.signal), query);
-      if (token !== offToken) return;
-      offHits = foods;
-      offFor = query;
-      const current = (document.getElementById('food-search').value || '').trim();
-      if (fold(current) !== fold(query)) return;
-      const known = new Set(catalog().map((food) => food.barcode).filter(Boolean));
-      const fresh = foods.filter((food) => !known.has(food.barcode));
-      paintFoodList(foods);
-      if (status) {
-        status.textContent = fresh.length
-          ? 'Níže jsou i výrobky z Open Food Facts.'
-          : 'V Open Food Facts nic dalšího.';
+      const known = await fetchFoodByBarcode(cleaned);
+      if (known) {
+        stopScan();
+        closeAddSheet();
+        if (scanIntent === 'pantry') openPantryForm({ create: true, food: known });
+        else openAmount({
+          mode: 'add',
+          food: known,
+          grams: known.default_serving_g || 100,
+          meal: addMeal,
+          date: state.selectedDate,
+        });
+        return;
+      }
+      if (barcodeAbort) barcodeAbort.abort();
+      const controller = new AbortController();
+      barcodeAbort = controller;
+      const food = await fetchOffByCode(cleaned, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!food) {
+        offerCreate(cleaned);
+        toast('Kód není v katalogu ani v Open Food Facts. Doplň ho ručně.', 3600);
+        return;
+      }
+      if (food.kcal == null) {
+        offerCreate(cleaned, food);
+        toast('Open Food Facts u toho nemá kcal na 100 g.', 3600);
+        return;
+      }
+      if (!previewMode) {
+        const dbId = await ensureFoodRow(food);
+        const saved = foodById(dbId) || food;
+        stopScan();
+        closeAddSheet();
+        toast('Uloženo k tvému účtu: ' + saved.name);
+        if (scanIntent === 'pantry') openPantryForm({ create: true, food: saved });
+        else openAmount({ mode: 'add', food: saved, grams: saved.default_serving_g || 100, meal: addMeal, date: state.selectedDate });
+      } else {
+        cacheFood(food);
+        stopScan();
+        closeAddSheet();
+        if (scanIntent === 'pantry') openPantryForm({ create: true, food });
+        else openAmount({ mode: 'add', food, grams: food.default_serving_g || 100, meal: addMeal, date: state.selectedDate });
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
-      if (token !== offToken) return;
-      if (status) status.textContent = 'Open Food Facts teď neodpovídá.';
+      console.warn(err);
+      toast('Open Food Facts teď neodpovídá. Můžeš kód založit ručně.', 3600);
+      offerCreate(cleaned);
     }
   }
 
-  function renderPridat() {
-    paintDate();
-    document.querySelectorAll('.meal-pick button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.meal === addMeal);
-    });
-    document.getElementById('add-target').textContent =
-      `Zapisuješ do ${formatDate(state.selectedDate)} · ${KCAL.mealLabels[addMeal]}. Nejdřív zvolíš gramy.`;
-    const query = (document.getElementById('food-search').value || '').trim();
-    paintFoodList(fold(query) === fold(offFor) ? offHits : []);
-    scheduleOff(query);
+  function stopScan() {
+    scanning = false;
+    if (detectTimer) {
+      clearTimeout(detectTimer);
+      detectTimer = null;
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+    }
+    const video = document.getElementById('scan-video');
+    if (video) video.srcObject = null;
+    const back = document.getElementById('scan-back');
+    if (back) back.hidden = true;
   }
 
-  function renderActive() {
-    const active = document.querySelector('.screen.active');
-    const name = active ? active.id.replace('screen-', '') : 'dnes';
-    paintDate();
-    if (name === 'dnes') renderDnes();
-    else if (name === 'mikro') renderMikro();
-    else if (name === 'zasoby') renderZasoby();
-    else if (name === 'pridat') renderPridat();
-    else if (name === 'nastaveni') renderNastaveni();
+  function loadZXing() {
+    if (window.ZXing && window.ZXing.MultiFormatReader) return Promise.resolve(window.ZXing);
+    if (zxingLoading) return zxingLoading;
+    zxingLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.19.1/umd/index.min.js';
+      script.async = true;
+      script.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error('ZXing chybí')));
+      script.onerror = () => reject(new Error('ZXing se nenačetl'));
+      document.head.appendChild(script);
+    });
+    return zxingLoading;
   }
 
-  function navigate(name) {
-    if (!APP_ROUTES.includes(name)) name = 'dnes';
-    hideRowActions();
-    if (name !== 'pridat') stopScan();
-    const hash = '#' + name;
-    if (location.hash !== hash) history.replaceState(null, '', hash);
-    document.querySelectorAll('.screen').forEach((screen) => {
-      screen.classList.toggle('active', screen.id === 'screen-' + name);
-    });
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.nav === name);
-    });
-    const settings = document.getElementById('open-settings');
-    if (settings) settings.classList.toggle('active', name === 'nastaveni');
-    if (name === 'dnes') renderDnes();
-    if (name === 'mikro') renderMikro();
-    if (name === 'zasoby') renderZasoby();
-    if (name === 'pridat') renderPridat();
-    if (name === 'nastaveni') renderNastaveni();
+  async function decodeFromCanvas(canvas) {
+    const ZXing = await loadZXing();
+    const reader = new ZXing.MultiFormatReader();
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+      ZXing.BarcodeFormat.EAN_13,
+      ZXing.BarcodeFormat.EAN_8,
+      ZXing.BarcodeFormat.UPC_A,
+      ZXing.BarcodeFormat.UPC_E,
+    ]);
+    reader.setHints(hints);
+    const source = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+    const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+    return reader.decode(bitmap);
   }
 
-  function stepGrams(delta) {
-    const input = document.getElementById('gram-input');
-    const current = num(input.value);
-    const base = Number.isFinite(current) ? current : 0;
-    const next = Math.max(1, round(base + delta, 1));
-    input.value = String(next);
+  function startNativeDetect(video) {
+    let detector;
+    try {
+      detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+    } catch (_) {
+      detector = new BarcodeDetector();
+    }
+    const tick = async () => {
+      if (!scanning) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes && codes.length) {
+          scanning = false;
+          stopScan();
+          void applyBarcode(codes[0].rawValue);
+          return;
+        }
+      } catch (_) {}
+      detectTimer = setTimeout(tick, 220);
+    };
+    detectTimer = setTimeout(tick, 220);
+  }
+
+  async function startZXingLoop(video) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    await loadZXing();
+    const tick = async () => {
+      if (!scanning) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        const width = Math.min(video.videoWidth, 800);
+        const height = Math.round(video.videoHeight * (width / video.videoWidth));
+        canvas.width = width;
+        canvas.height = height;
+        ctx.drawImage(video, 0, 0, width, height);
+        try {
+          const result = await decodeFromCanvas(canvas);
+          if (result && result.getText) {
+            scanning = false;
+            const text = result.getText();
+            stopScan();
+            void applyBarcode(text);
+            return;
+          }
+        } catch (_) {}
+      }
+      detectTimer = setTimeout(tick, 200);
+    };
+    detectTimer = setTimeout(tick, 200);
+  }
+
+  async function startScan(intent) {
+    scanIntent = intent || 'log';
+    document.getElementById('scan-back').hidden = false;
+    document.getElementById('scan-status').textContent = 'Povol fotoaparát a namiř zadní kameru na EAN. Čtení zůstane v telefonu.';
+    if (scanning) return;
+    if (!window.isSecureContext) {
+      document.getElementById('scan-status').textContent = 'Kamera potřebuje HTTPS (na iPhonu Safari i Firefox). Zatím kód opiš.';
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById('scan-status').textContent = 'Tenhle prohlížeč kameru nepustí. Opis EAN nebo vyfoť kód.';
+      return;
+    }
+    scanning = true;
+    const video = document.getElementById('scan-video');
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('webkit-playsinline', 'true');
+    video.muted = true;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' } },
+      });
+      video.srcObject = mediaStream;
+      await video.play();
+      if ('BarcodeDetector' in window) {
+        try {
+          const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+          await detector.detect(video);
+          startNativeDetect(video);
+          return;
+        } catch (err) {
+          console.warn(err);
+        }
+      }
+      await startZXingLoop(video);
+    } catch (err) {
+      console.warn(err);
+      scanning = false;
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+      }
+      const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+      document.getElementById('scan-status').textContent = denied
+        ? 'Přístup ke kameře je zamítnutý. V iOS ho povol u Safari nebo Firefoxu, nebo kód opiš.'
+        : 'Kameru se nepodařilo spustit. Kód můžeš opsat nebo vyfotit.';
+    }
+  }
+
+  async function decodeImageFile(file) {
+    if (!file) return;
+    const status = document.getElementById('photo-status');
+    status.hidden = false;
+    status.textContent = 'Čtu kód z fotky…';
+    try {
+      if ('BarcodeDetector' in window) {
+        const bmp = await createImageBitmap(file);
+        const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+        const codes = await detector.detect(bmp);
+        if (bmp.close) bmp.close();
+        if (codes && codes.length) {
+          status.textContent = 'Hotovo.';
+          void applyBarcode(codes[0].rawValue);
+          return;
+        }
+      }
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      URL.revokeObjectURL(url);
+      const result = await decodeFromCanvas(canvas);
+      if (result && result.getText) {
+        status.textContent = 'Hotovo.';
+        void applyBarcode(result.getText());
+        return;
+      }
+      status.textContent = 'Na fotce kód nevidím.';
+    } catch (err) {
+      console.warn(err);
+      status.textContent = 'Na fotce kód nevidím. Zkus ostřejší foto nebo číslo opiš.';
+    }
+  }
+
+  function closeTopSheet() {
+    const stack = ['pantry-back', 'activity-back', 'food-back', 'amount-back', 'scan-back', 'add-back'];
+    const id = stack.find((key) => !document.getElementById(key).hidden);
+    if (id === 'scan-back') stopScan();
+    else if (id === 'amount-back') closeAmount();
+    else if (id === 'food-back') closeFoodForm();
+    else if (id === 'activity-back') document.getElementById('activity-back').hidden = true;
+    else if (id === 'pantry-back') closePantryForm();
+    else if (id === 'add-back') closeAddSheet();
+    else openMenu = null;
+  }
+
+  function bindSwipe(el) {
+    let swipe = null;
+    el.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('input, a, label, .meal-add, .meal-menu, .q-plus, .q-scan, .q-icon')) {
+        swipe = null;
+        return;
+      }
+      swipe = { x: event.clientX, y: event.clientY };
+    });
+    el.addEventListener('pointerup', (event) => {
+      if (!swipe) return;
+      const dx = event.clientX - swipe.x;
+      const dy = event.clientY - swipe.y;
+      swipe = null;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy)) return;
+      suppressClick = true;
+      setSelectedDate(addDays(state.selectedDate, dx < 0 ? 1 : -1));
+    });
+  }
+
+  function enterPreview() {
+    const today = todayISO();
+    bundledFoods();
+    state.selectedDate = today;
+    state.openedOn = today;
+    state.ready = true;
+    state.goals = [{ id: 1, effective_from: '2000-01-01', kcal: 2500, protein_g: 140, carbs_g: 280, fat_g: 70, fiber_g: 30 }];
+    const spec = [
+      [0, 'snidane', 'f5', 60],
+      [0, 'snidane', 'f6', 120],
+      [0, 'snidane', 'f4', 150],
+      [0, 'obed', 'f1', 150],
+      [0, 'obed', 'f2', 200],
+      [0, 'obed', 'f9', 100],
+      [0, 'odpoledni', 'f11', 50],
+      [0, 'vecere', 'f10', 140],
+      [-1, 'obed', 'f1', 160],
+      [-2, 'snidane', 'f3', 120],
+      [-3, 'vecere', 'f10', 120],
+    ];
+    state.diary = spec.map(([offset, meal, id, grams], index) => {
+      const food = foodById(id);
+      return entryFromFood(food, grams, meal, addDays(today, offset), 'preview-' + index);
+    });
+    const branded = bundledFoods().filter((food) => food.brand);
+    frequentFoods = branded.slice(0, 6).concat(bundledFoods().slice(0, 8));
+    recentFoods = branded.slice(2, 10);
+    state.pantry = [
+      { id: 1, foodId: 'f6', name: 'Banán', brand: '', loc: 'lednice', qty: 3, unit: 'ks', expiry: addDays(today, -2), opened: false },
+      { id: 2, foodId: 'f4', name: 'Bílý jogurt 1,5 %', brand: '', loc: 'lednice', qty: 400, unit: 'g', expiry: addDays(today, 2), opened: true },
+      { id: 3, foodId: 'f11', name: 'Celozrnný chléb', brand: '', loc: 'spiz', qty: 250, unit: 'g', expiry: addDays(today, 1), opened: true },
+      { id: 4, foodId: 'f2', name: 'Rýže vařená', brand: '', loc: 'spiz', qty: 800, unit: 'g', expiry: addDays(today, 40), opened: false },
+    ];
+    state.water = [{ id: 1, date: today, ml: 500 }, { id: 2, date: today, ml: 250 }];
+    if (!activities[today] || !activities[today].length) activities[today] = [{ id: 'a1', name: 'Běh 30 min', kcal: 300 }];
+    state.weights = [
+      { id: 1, logged_on: addDays(today, -6), kg: 82.4 },
+      { id: 2, logged_on: today, kg: 81.6 },
+    ];
+    sessionUser = { id: 'preview', email: 'nahled@kcal.app' };
+    showShell('app');
+    navigate(routeFromHash());
+  }
+
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.nav));
+  });
+  document.querySelectorAll('[data-go]').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.go));
+  });
+  document.getElementById('tab-plus').addEventListener('click', () => openAddSheet(addMeal));
+  document.getElementById('quick-add').addEventListener('click', () => openAddSheet(addMeal));
+  document.getElementById('quick-scan').addEventListener('click', () => { void startScan('log'); });
+  document.getElementById('quick-activity').addEventListener('click', openActivity);
+  document.getElementById('open-activity').addEventListener('click', openActivity);
+  document.getElementById('add-close').addEventListener('click', closeAddSheet);
+  document.getElementById('add-barcode').addEventListener('click', () => { void startScan(addIntent === 'pantry' ? 'pantry' : 'log'); });
+  document.getElementById('add-camera').addEventListener('click', () => { void startScan(addIntent === 'pantry' ? 'pantry' : 'log'); });
+  document.getElementById('add-create').addEventListener('click', () => openFoodForm({ create: true, name: document.getElementById('food-search').value.trim() }));
+  document.getElementById('food-search').addEventListener('input', () => {
+    searchPage = 0;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void renderFoodSheet(false); }, 280);
+  });
+  document.getElementById('seg-frequent').addEventListener('click', () => {
+    foodSegment = 'frequent';
+    document.getElementById('seg-frequent').classList.add('active');
+    document.getElementById('seg-recent').classList.remove('active');
+    void renderFoodSheet(false);
+  });
+  document.getElementById('seg-recent').addEventListener('click', () => {
+    foodSegment = 'recent';
+    document.getElementById('seg-recent').classList.add('active');
+    document.getElementById('seg-frequent').classList.remove('active');
+    void renderFoodSheet(false);
+  });
+  document.getElementById('food-more').addEventListener('click', () => {
+    searchPage += 1;
+    void renderFoodSheet(true);
+  });
+  document.getElementById('category-chips').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-cat]');
+    if (!chip) return;
+    foodCategory = chip.dataset.cat;
+    searchPage = 0;
+    paintChips();
+    void renderFoodSheet(false);
+  });
+  document.getElementById('food-results').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-pick]');
+    if (!row) return;
+    pickFood(foodById(row.dataset.pick));
+  });
+  document.getElementById('jidla-root').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-pick]');
+    if (!row) return;
+    addIntent = 'log';
+    pickFood(foodById(row.dataset.pick));
+  });
+  document.getElementById('jidla-search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void renderJidla(); }, 280);
+  });
+
+  document.getElementById('nutrient-toggle').addEventListener('click', () => {
+    nutrientsOpen = !nutrientsOpen;
+    renderNutrients();
+  });
+  document.getElementById('meals').addEventListener('click', (event) => {
+    const add = event.target.closest('[data-add-meal]');
+    if (add) {
+      openAddSheet(add.dataset.addMeal);
+      return;
+    }
+    const menu = event.target.closest('[data-menu]');
+    if (menu) {
+      openMenu = openMenu === menu.dataset.menu ? null : menu.dataset.menu;
+      mealOpen[menu.dataset.menu] = true;
+      renderMeals();
+      return;
+    }
+    const clear = event.target.closest('[data-clear-meal]');
+    if (clear) {
+      void clearMeal(clear.dataset.clearMeal);
+      return;
+    }
+    const entry = event.target.closest('[data-entry]');
+    if (entry) {
+      const row = state.diary.find((item) => item.id === entry.dataset.entry);
+      if (row) openAmount({ mode: 'edit', entryId: row.id, grams: row.grams, meal: row.meal, date: row.date, name: row.name, per100: row.per100 });
+      return;
+    }
+    const toggle = event.target.closest('[data-toggle-meal]');
+    if (toggle) {
+      const id = toggle.dataset.toggleMeal;
+      mealOpen[id] = !mealOpen[id];
+      if (!mealOpen[id]) openMenu = null;
+      renderMeals();
+    }
+  });
+  document.getElementById('water-plus').addEventListener('click', () => { void addWater(250); });
+  document.getElementById('water-minus').addEventListener('click', () => { void removeWater(); });
+  document.getElementById('week-days').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-date]');
+    if (!btn) return;
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    setSelectedDate(btn.dataset.date);
+  });
+  bindSwipe(document.getElementById('week-days'));
+  bindSwipe(document.querySelector('.hero-card'));
+
+  document.getElementById('scan-stop').addEventListener('click', stopScan);
+  document.getElementById('barcode-go').addEventListener('click', () => { void applyBarcode(document.getElementById('barcode').value); });
+  document.getElementById('barcode').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') void applyBarcode(event.target.value);
+  });
+  document.getElementById('barcode-camera').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    void decodeImageFile(file);
+    event.target.value = '';
+  });
+  document.getElementById('barcode-gallery').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    void decodeImageFile(file);
+    event.target.value = '';
+  });
+
+  document.getElementById('meal-chips').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-meal]');
+    if (!btn || !amountCtx) return;
+    amountCtx.meal = btn.dataset.meal;
+    addMeal = amountCtx.meal;
+    paintMealChips();
     paintPreview();
-  }
+  });
+  document.getElementById('quick-grams').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-grams]');
+    if (!btn) return;
+    document.getElementById('gram-input').value = btn.dataset.grams;
+    paintPreview();
+  });
+  document.getElementById('gram-input').addEventListener('input', paintPreview);
+  document.getElementById('gram-minus').addEventListener('click', () => {
+    const current = num(document.getElementById('gram-input').value);
+    document.getElementById('gram-input').value = String(Math.max(1, round((Number.isFinite(current) ? current : 0) - 10, 1)));
+    paintPreview();
+  });
+  document.getElementById('gram-plus').addEventListener('click', () => {
+    const current = num(document.getElementById('gram-input').value);
+    document.getElementById('gram-input').value = String(round((Number.isFinite(current) ? current : 0) + 10, 1));
+    paintPreview();
+  });
+  document.getElementById('pack-btn').addEventListener('click', () => {
+    if (!amountCtx || !amountCtx.food || !amountCtx.food.package_g) return;
+    document.getElementById('gram-input').value = String(amountCtx.food.package_g);
+    paintPreview();
+  });
+  document.getElementById('piece-btn').addEventListener('click', () => {
+    if (!amountCtx || !amountCtx.food || !amountCtx.food.piece_g) return;
+    document.getElementById('gram-input').value = String(amountCtx.food.piece_g);
+    paintPreview();
+  });
+  document.getElementById('amount-cancel').addEventListener('click', closeAmount);
+  document.getElementById('amount-save').addEventListener('click', () => { void commitAmount(); });
+  document.getElementById('amount-delete').addEventListener('click', () => {
+    if (amountCtx && amountCtx.entryId) void deleteEntry(amountCtx.entryId);
+  });
+  document.getElementById('amount-back').addEventListener('click', (event) => {
+    if (event.target.id === 'amount-back') closeAmount();
+  });
+
+  document.getElementById('food-cancel').addEventListener('click', closeFoodForm);
+  document.getElementById('food-save').addEventListener('click', () => { void saveFoodForm(); });
+  document.getElementById('food-delete').addEventListener('click', () => { void deleteCustomFood(); });
+  document.getElementById('food-back').addEventListener('click', (event) => {
+    if (event.target.id === 'food-back') closeFoodForm();
+  });
+
+  document.getElementById('activity-close').addEventListener('click', () => {
+    document.getElementById('activity-back').hidden = true;
+  });
+  document.getElementById('activity-back').addEventListener('click', (event) => {
+    if (event.target.id === 'activity-back') document.getElementById('activity-back').hidden = true;
+  });
+  document.getElementById('activity-list').addEventListener('click', (event) => {
+    const preset = event.target.closest('[data-preset]');
+    if (preset) {
+      addActivity(preset.dataset.preset, preset.dataset.kcal);
+      return;
+    }
+    const del = event.target.closest('[data-del-act]');
+    if (!del) return;
+    const date = state.selectedDate;
+    activities[date] = (activities[date] || []).filter((item) => item.id !== del.dataset.delAct);
+    saveActivities();
+    renderActivity();
+    if (activeScreen() === 'prehled') renderPrehled();
+  });
+  document.getElementById('activity-custom-save').addEventListener('click', () => {
+    addActivity(document.getElementById('activity-custom-name').value.trim(), document.getElementById('activity-custom-kcal').value);
+  });
+
+  document.getElementById('pantry-add').addEventListener('click', () => {
+    addIntent = 'pantry';
+    searchPage = 0;
+    foodCategory = 'all';
+    document.getElementById('add-back').hidden = false;
+    document.getElementById('food-search').value = '';
+    paintChips();
+    void renderFoodSheet(false);
+  });
+  document.getElementById('pantry-scan').addEventListener('click', () => { void startScan('pantry'); });
+  document.getElementById('loc-tabs').addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-loc]');
+    if (!tab) return;
+    pantryLoc = tab.dataset.loc;
+    renderZasoby();
+  });
+  document.getElementById('pantry-list').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-pantry]');
+    if (!row) return;
+    const item = state.pantry.find((entry) => String(entry.id) === row.dataset.pantry);
+    if (item) openPantryForm({ item });
+  });
+  document.getElementById('pantry-cancel').addEventListener('click', closePantryForm);
+  document.getElementById('pantry-save').addEventListener('click', () => { void savePantry(); });
+  document.getElementById('pantry-delete').addEventListener('click', () => { void deletePantry(); });
+  document.getElementById('pantry-back').addEventListener('click', (event) => {
+    if (event.target.id === 'pantry-back') closePantryForm();
+  });
+
+  document.getElementById('goals-form').addEventListener('submit', (event) => { void saveGoals(event); });
+  document.getElementById('logout').addEventListener('click', () => {
+    if (previewMode) {
+      toast('Náhled nemá účet.');
+      return;
+    }
+    void supabase.auth.signOut();
+  });
+  document.getElementById('auth-form').addEventListener('submit', (event) => { void onAuthSubmit(event); });
+  document.getElementById('auth-toggle').addEventListener('click', () => {
+    showAuthError('');
+    showAuthInfo('');
+    if (authMode === 'signup' || authMode === 'reset') showAuthMode('login');
+    else showAuthMode('signup');
+  });
+  document.getElementById('auth-reset').addEventListener('click', () => {
+    showAuthError('');
+    showAuthInfo('');
+    showAuthMode('reset');
+  });
+  document.getElementById('jump-today').addEventListener('click', () => setSelectedDate(todayISO()));
+  document.getElementById('date-input').addEventListener('change', (event) => {
+    if (isISO(event.target.value)) setSelectedDate(event.target.value);
+  });
+  document.getElementById('add-back').addEventListener('click', (event) => {
+    if (event.target.id === 'add-back') closeAddSheet();
+  });
+  document.getElementById('scan-back').addEventListener('click', (event) => {
+    if (event.target.id === 'scan-back') stopScan();
+  });
+
+  document.body.addEventListener('error', (event) => {
+    const img = event.target;
+    if (img && img.tagName === 'IMG' && img.closest('.thumb')) img.remove();
+  }, true);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeTopSheet();
+      return;
+    }
+    if (event.target.closest('input, textarea, select')) return;
+    if (!state.ready) return;
+    if (event.key === 'ArrowLeft') setSelectedDate(addDays(state.selectedDate, -1));
+    if (event.key === 'ArrowRight') setSelectedDate(addDays(state.selectedDate, 1));
+  });
+
+  window.addEventListener('pagehide', stopScan);
 
   async function onAuthSubmit(event) {
     event.preventDefault();
@@ -2100,115 +2892,36 @@
     }
   }
 
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.nav));
-  });
-  document.querySelectorAll('.loc-tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      pantryLoc = btn.dataset.loc;
-      renderZasoby();
+  if (previewMode) {
+    enterPreview();
+    return;
+  }
+
+  try {
+    const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm');
+    const cfg = window.KCAL_SUPABASE || {};
+    if (!cfg.url || !cfg.publishableKey) throw new Error('missing config');
+    supabase = mod.createClient(cfg.url, cfg.publishableKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        flowType: 'implicit',
+      },
     });
-  });
-  document.querySelectorAll('.meal-pick button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      addMeal = btn.dataset.meal;
-      renderPridat();
-    });
-  });
-  document.getElementById('food-search').addEventListener('input', renderPridat);
-  document.getElementById('new-food').addEventListener('click', () => openFoodForm(null));
-  document.getElementById('open-settings').addEventListener('click', () => navigate('nastaveni'));
-  document.getElementById('set-goals').addEventListener('click', () => navigate('nastaveni'));
-  document.getElementById('goals-form').addEventListener('submit', (event) => { void saveGoals(event); });
-  document.getElementById('logout').addEventListener('click', () => { void supabase.auth.signOut(); });
-  document.getElementById('auth-form').addEventListener('submit', (event) => { void onAuthSubmit(event); });
-  document.getElementById('auth-toggle').addEventListener('click', () => {
-    showAuthError('');
-    showAuthInfo('');
-    if (authMode === 'signup' || authMode === 'reset') showAuthMode('login');
-    else showAuthMode('signup');
-  });
-  document.getElementById('auth-reset').addEventListener('click', () => {
-    showAuthError('');
-    showAuthInfo('');
-    showAuthMode('reset');
-  });
+  } catch (err) {
+    console.warn(err);
+    const error = document.getElementById('auth-error');
+    if (error) {
+      error.hidden = false;
+      error.textContent = 'Přihlášení se nenačetlo. Zkontroluj připojení a obnov stránku.';
+    }
+    return;
+  }
 
-  document.getElementById('week-prev').addEventListener('click', () => {
-    setSelectedDate(addDays(state.selectedDate, -7));
+  supabase.auth.onAuthStateChange((event, session) => {
+    setTimeout(() => onAuth(event, session), 0);
   });
-  document.getElementById('week-next').addEventListener('click', () => {
-    setSelectedDate(addDays(state.selectedDate, 7));
-  });
-  document.getElementById('date-input').addEventListener('change', (event) => {
-    if (isISO(event.target.value)) setSelectedDate(event.target.value);
-  });
-  document.getElementById('jump-today').addEventListener('click', () => setSelectedDate(todayISO()));
-
-  document.getElementById('gram-input').addEventListener('input', paintPreview);
-  document.getElementById('gram-minus').addEventListener('click', () => stepGrams(-10));
-  document.getElementById('gram-plus').addEventListener('click', () => stepGrams(10));
-  document.getElementById('pack-btn').addEventListener('click', () => {
-    if (!amountCtx || !amountCtx.food || !amountCtx.food.package_g) return;
-    document.getElementById('gram-input').value = String(amountCtx.food.package_g);
-    paintPreview();
-  });
-  document.getElementById('piece-btn').addEventListener('click', () => {
-    if (!amountCtx || !amountCtx.food || !amountCtx.food.piece_g) return;
-    document.getElementById('gram-input').value = String(amountCtx.food.piece_g);
-    paintPreview();
-  });
-  document.getElementById('amount-cancel').addEventListener('click', closeAmount);
-  document.getElementById('amount-save').addEventListener('click', () => { void commitAmount(); });
-  document.getElementById('amount-delete').addEventListener('click', () => {
-    if (amountCtx && amountCtx.entryId) void deleteEntry(amountCtx.entryId);
-  });
-  document.getElementById('amount-back').addEventListener('click', (event) => {
-    if (event.target.id === 'amount-back') closeAmount();
-  });
-  document.getElementById('gram-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') void commitAmount();
-  });
-
-  document.getElementById('food-cancel').addEventListener('click', closeFoodForm);
-  document.getElementById('food-save').addEventListener('click', () => { void saveFoodForm(); });
-  document.getElementById('food-delete').addEventListener('click', () => { void deleteCustomFood(); });
-  document.getElementById('food-back').addEventListener('click', (event) => {
-    if (event.target.id === 'food-back') closeFoodForm();
-  });
-
-  document.getElementById('barcode-scan').addEventListener('click', startScan);
-  document.getElementById('scan-stop').addEventListener('click', stopScan);
-  document.getElementById('barcode-go').addEventListener('click', () => {
-    void applyBarcode(document.getElementById('barcode').value);
-  });
-  document.getElementById('barcode').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') void applyBarcode(event.target.value);
-  });
-  document.getElementById('barcode-camera').addEventListener('change', (event) => {
-    const file = event.target.files && event.target.files[0];
-    void decodeImageFile(file);
-    event.target.value = '';
-  });
-  document.getElementById('barcode-gallery').addEventListener('change', (event) => {
-    const file = event.target.files && event.target.files[0];
-    void decodeImageFile(file);
-    event.target.value = '';
-  });
-
-  document.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('.row-pop') || event.target.closest('.food-row')) return;
-    hideRowActions();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    hideRowActions();
-    if (!document.getElementById('amount-back').hidden) closeAmount();
-    else if (!document.getElementById('food-back').hidden) closeFoodForm();
-  });
-
-  window.addEventListener('pagehide', stopScan);
-  window.addEventListener('beforeunload', stopScan);
 
   if (pendingAuthError && !recoveryPending) {
     showAuthMode('login');

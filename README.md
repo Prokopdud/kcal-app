@@ -1,19 +1,29 @@
 # Kcal
 
-Osobní kalorický deník: jídla, makra, mikronutrienty, zásoby a sken čárového kódu. Přihlášený deník, vlastní potraviny a cíle jsou v Supabase (projekt `kcal-app`).
+Osobní kalorický deník. Přihlášený deník, vlastní potraviny, voda, váha a cíle jsou v Supabase (projekt `kcal-app`). Vzhled přehledu je tmavý: černé pozadí, šedé karty, zelený akcent.
 
-Živý web na GitHub Pages se touhle větví nemění. https://prokopdud.github.io/kcal-app/ pořád ukazuje `main` a data v prohlížeči.
+Živý web na GitHub Pages se touhle větví nemění. https://prokopdud.github.io/kcal-app/ pořád ukazuje `main`.
 
-## Náhled větve
-
-V kořeni repozitáře:
+## Náhled
 
 ```bash
 python3 -m http.server 3000
 ```
 
-Otevři http://localhost:3000/ . Site URL v Supabase je teď `http://localhost:3000`, takže potvrzovací e-mail a odkaz na nové heslo se vrátí sem. Jinou adresu (třeba `http://127.0.0.1:3000/` nebo budoucí náhled) je potřeba přidat v Supabase pod Authentication → URL Configuration.
+- http://localhost:3000/ — přihlášení, deník v účtu
+- http://localhost:3000/?nahled=1 — stejné obrazovky s ukázkovými daty, nic se nezapisuje do Supabase
 
-Nový účet se potvrzuje e-mailem. Vestavěný odesílač Supabase má nízký limit a nemusí doručit na každou adresu, dokud nebude vlastní SMTP. Cíle (kcal, bílkoviny, sacharidy, tuky, volitelně vláknina) si nastavíš v Nastavení. Nový účet začíná bez nich.
+Site URL v Supabase pro e-mail je `http://localhost:3000`. Jinou adresu přidej v Authentication → URL Configuration. Nový účet se potvrzuje e-mailem.
 
-Katalog v prohlížeči pořád obsahuje 16 základních surovin a 100 českých potravin. Hledání je bez diakritiky. Vlastní potravina a naskenovaný výrobek se uloží k účtu. Deník se zapisuje do Supabase a při smazání vrátí zásoby trigger v databázi.
+## Co umí tahle větev
+
+- Sken EAN z Přehledu, z hledání jídla i ze zásob. Pořadí: `foods.barcode` (sdílené i vlastní), pak Open Food Facts. Nalezený výrobek se uloží jako soukromá potravina (`owner_id`, `source = off`, značka, kategorie, obrázek). Neznámý kód otevře formulář s předvyplněným EAN.
+- Kamera: `BarcodeDetector`, jinak ZXing 0.19 v prohlížeči, plus ruční EAN a fotka. Na iPhonu (Safari i Firefox) musí být stránka na HTTPS a povolený fotoaparát.
+- Zásoby v `pantry_items`: přidat (hledání nebo sken), upravit množství, jednotku a spotřebu, smazat. Řazení podle data, odznaky Prošlé a Do 3 dnů.
+- Hledání potravin po 50 záznamech, shoda i na značce (`name_search`). Obrázek se načítá lazy, bez něj je emoji.
+
+## SQL, které je potřeba spustit ručně
+
+Soubor `supabase/migrations/20261214_meals_and_food_display.sql` se sám nespouští. Dokud neběží, jdou zapsat snídaně, oběd a večeře. Dopolední svačina, odpolední svačina a druhá večeře potřebují rozšířenou kontrolu `diary_meal_check`. Stará hodnota `svacina` v omezení zůstává, aby `main` nepřestal zapisovat svačinu. Sloupce `category` a `image_url` na živém projektu už jsou; migrace je jen doplní, kdyby chyběly.
+
+Sůl (5 g) a cukry (50 g) v kroužcích jsou orientační cíle, neukládají se do `user_goals`. Aktivita (spálené kcal) zůstává v prohlížeči, ne v účtu.

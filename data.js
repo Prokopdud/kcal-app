@@ -188,11 +188,23 @@ KCAL.foods = [
   { id: "off:8593894813297", name: "Tatranky (Opavia)", barcode: "8593894813297", kcal: 535.0, protein: 6.9, carbs: 57.0, fat: 31.0, fiber: 2.6, package_g: 47.0, default_serving_g: 100, micros: {} },
 ];
 
+KCAL.meals = [
+  { id: 'snidane', label: 'Snídaně', emoji: '🍳' },
+  { id: 'dopoledni', label: 'Dopolední svačina', emoji: '🥐' },
+  { id: 'obed', label: 'Oběd', emoji: '🍽️' },
+  { id: 'odpoledni', label: 'Odpolední svačina', emoji: '🍎' },
+  { id: 'vecere', label: 'Večeře', emoji: '🍲' },
+  { id: 'druha', label: 'Druhá večeře', emoji: '🌙' },
+];
+
 KCAL.mealLabels = {
   snidane: 'Snídaně',
+  dopoledni: 'Dopolední svačina',
   obed: 'Oběd',
-  vecere: 'Večeře',
+  odpoledni: 'Odpolední svačina',
   svacina: 'Svačina',
+  vecere: 'Večeře',
+  druha: 'Druhá večeře',
 };
 
 KCAL.locLabels = {
