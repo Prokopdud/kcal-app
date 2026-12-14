@@ -1,0 +1,213 @@
+#screen-fitko .fk-stack { display: flex; flex-direction: column; gap: 10px; }
+#screen-fitko .fk-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#screen-fitko .fk-head .fk-chip,
+#screen-fitko .fk-date { flex: none; }
+#screen-fitko .fk-logo { font-weight: 800; letter-spacing: -0.03em; font-size: 20px; }
+#screen-fitko .fk-logo i { color: var(--fk-accent); font-style: normal; }
+#screen-fitko .fk-date {
+  background: var(--fk-surface);
+  border: 1px solid var(--fk-line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--fk-muted);
+}
+#screen-fitko .fk-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  border: 1px solid var(--fk-line);
+  background: var(--fk-surface);
+  color: var(--fk-muted);
+  font-weight: 800;
+}
+
+#screen-fitko .fk-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#screen-fitko .fk-num { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+#screen-fitko .fk-num span,
+#screen-fitko .fk-sub { font-size: 12px; color: var(--fk-muted); font-weight: 650; }
+#screen-fitko .fk-delta { font-size: 11px; color: var(--fk-good); font-weight: 750; margin-top: 2px; }
+#screen-fitko .fk-sleep { display: flex; gap: 8px; align-items: center; }
+
+#screen-fitko .fk-cta {
+  background: var(--fk-accent);
+  color: var(--fk-on-accent);
+  border-radius: 20px;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+}
+#screen-fitko .fk-cta strong { display: block; font-size: 17px; letter-spacing: -0.02em; }
+#screen-fitko .fk-cta small { display: block; font-size: 11.5px; opacity: .75; font-weight: 650; margin-top: 2px; }
+#screen-fitko .fk-cta-chip {
+  background: rgba(11, 13, 16, .12);
+  border-radius: 12px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 750;
+}
+
+#screen-fitko .fk-week { display: flex; justify-content: space-between; margin-top: 8px; }
+#screen-fitko .fk-day { text-align: center; font-size: 10.5px; color: var(--fk-muted); background: none; min-height: 0; padding: 0; }
+#screen-fitko .fk-dot {
+  width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center;
+  margin: 0 auto 2px; background: var(--fk-surface-2); color: var(--fk-muted); font-weight: 800;
+}
+#screen-fitko .fk-dot.on { background: var(--fk-accent); color: var(--fk-on-accent); }
+#screen-fitko .fk-dot.today { box-shadow: inset 0 0 0 1.5px var(--fk-accent); }
+
+#screen-fitko .fk-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#screen-fitko .fk-row select { width: auto; flex: 1; min-width: 0; }
+#screen-fitko .fk-title { font-weight: 750; font-size: 13.5px; }
+#screen-fitko .fk-links { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+#screen-fitko .fk-links button {
+  background: var(--fk-surface);
+  border: 1px solid var(--fk-line);
+  border-radius: 16px;
+  min-height: 44px;
+  font-weight: 750;
+  font-size: 13px;
+}
+
+#screen-fitko .fk-note { color: var(--fk-muted); font-size: 12.5px; line-height: 1.4; margin: 0; }
+#screen-fitko .fk-banner {
+  background: var(--fk-surface-2);
+  border: 1px solid var(--fk-line);
+  border-radius: 14px;
+  padding: 8px 12px;
+  color: var(--fk-muted);
+  font-size: 12px;
+}
+
+#screen-fitko .fk-work-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#screen-fitko .fk-work-top h2 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+#screen-fitko .fk-work-top input {
+  font-size: 18px; font-weight: 800; letter-spacing: -0.02em;
+  background: transparent; border: 0; padding: 0; border-radius: 0;
+}
+
+#screen-fitko .fk-rest {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--fk-surface); border: 1px solid var(--fk-line);
+  border-radius: 18px; padding: 8px 12px;
+}
+#screen-fitko .fk-rest.done { box-shadow: inset 0 0 0 1px var(--fk-accent); }
+#screen-fitko .fk-rest-meta { flex: 1; min-width: 0; }
+#screen-fitko .fk-rest-meta strong { display: block; font-size: 12.5px; }
+#screen-fitko .fk-rest button { color: var(--fk-accent); font-weight: 800; font-size: 12px; min-height: 36px; }
+
+#screen-fitko .fk-sethead,
+#screen-fitko .fk-set {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 54px 42px 36px 36px;
+  gap: 6px;
+  align-items: center;
+}
+#screen-fitko .fk-sethead { font-size: 10px; color: var(--fk-muted); padding: 0 4px 2px; }
+#screen-fitko .fk-sethead span:nth-child(n+3) { text-align: center; }
+#screen-fitko .fk-set {
+  padding: 6px 4px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+#screen-fitko .fk-set.done { background: var(--fk-accent-soft); }
+#screen-fitko .fk-set.active { background: var(--fk-surface-2); }
+#screen-fitko .fk-set .n,
+#screen-fitko .fk-set .prev { color: var(--fk-muted); font-size: 11.5px; }
+#screen-fitko .fk-set .pr { color: var(--fk-pr); font-weight: 800; }
+#screen-fitko .fk-set input {
+  text-align: center;
+  font-weight: 800;
+  padding: 6px 0;
+  border-radius: 9px;
+  min-height: 36px;
+}
+#screen-fitko .fk-set.active input[data-field="kg"] { border-color: var(--fk-accent); }
+#screen-fitko .fk-rir, #screen-fitko .fk-check {
+  width: 36px; height: 36px; border-radius: 10px; justify-self: center;
+  font-weight: 800; font-size: 12px; color: var(--fk-muted);
+  border: 1.5px solid var(--fk-line); background: transparent; min-height: 36px; padding: 0;
+}
+#screen-fitko .fk-check.on { background: var(--fk-accent); color: var(--fk-on-accent); border-color: var(--fk-accent); animation: fk-pop .28s ease; }
+@keyframes fk-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+
+#screen-fitko .fk-rir-pick { display: flex; gap: 6px; padding: 4px 4px 2px; }
+#screen-fitko .fk-rir-pick button {
+  flex: 1; min-height: 36px; border-radius: 10px; background: var(--fk-surface-2);
+  border: 1px solid var(--fk-line); font-weight: 800;
+}
+#screen-fitko .fk-rir-pick button.on { background: var(--fk-accent); color: var(--fk-on-accent); border-color: var(--fk-accent); }
+
+#screen-fitko .fk-pr-banner {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--fk-pr-soft); border: 1px solid var(--fk-pr);
+  border-radius: 16px; padding: 8px 12px;
+  animation: fk-drop .25s ease;
+}
+#screen-fitko .fk-pr-banner strong { color: var(--fk-pr); font-size: 12.5px; }
+@keyframes fk-drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+#screen-fitko .fk-confetti { position: relative; height: 0; }
+#screen-fitko .fk-confetti i {
+  position: absolute; top: -6px; width: 6px; height: 8px; border-radius: 2px;
+  animation: fk-fall .9s ease-in forwards;
+}
+@keyframes fk-fall { to { transform: translateY(70px) rotate(40deg); opacity: 0; } }
+
+#screen-fitko .fk-ex-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+#screen-fitko .fk-ex-name { font-weight: 750; font-size: 14px; }
+#screen-fitko .fk-link { color: var(--fk-accent); font-weight: 750; font-size: 12px; background: none; min-height: 32px; }
+#screen-fitko .fk-muted-link { color: var(--fk-muted); font-size: 12px; background: none; }
+
+#screen-fitko .fk-back { color: var(--fk-accent); font-weight: 750; background: none; min-height: 36px; padding: 0; text-align: left; }
+
+#screen-fitko .fk-bars { display: grid; gap: 7px; }
+#screen-fitko .fk-bar { display: grid; grid-template-columns: 62px 1fr 36px; gap: 8px; align-items: center; font-size: 11.5px; }
+#screen-fitko .fk-bar span:first-child { color: var(--fk-muted); }
+#screen-fitko .fk-track { height: 8px; background: var(--fk-surface-2); border-radius: 999px; overflow: hidden; }
+#screen-fitko .fk-track i { display: block; height: 100%; background: var(--fk-accent); border-radius: inherit; }
+#screen-fitko .fk-bar b { text-align: right; font-weight: 750; }
+
+#screen-fitko .fk-list button, #screen-fitko .fk-hit {
+  width: 100%; text-align: left; background: transparent; border-radius: 12px; padding: 8px 0; min-height: 44px;
+}
+#screen-fitko .fk-hit { border-top: 1px solid var(--fk-line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#screen-fitko .fk-sheet {
+  position: sticky; bottom: 0; background: var(--fk-surface);
+  border: 1px solid var(--fk-line); border-radius: 18px; padding: 12px; display: grid; gap: 8px;
+}
+#screen-fitko .fk-search { margin-bottom: 4px; }
+#screen-fitko .fk-scale { display: flex; flex-wrap: wrap; gap: 6px; }
+#screen-fitko .fk-scale button {
+  width: 36px; height: 36px; border-radius: 10px; background: var(--fk-surface-2);
+  border: 1px solid var(--fk-line); font-weight: 800;
+}
+#screen-fitko .fk-scale button.on { background: var(--fk-accent); color: var(--fk-on-accent); }
+
+#screen-fitko .fk-photo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#screen-fitko .fk-photo {
+  position: relative;
+  background: var(--fk-surface-2); border-radius: 14px; overflow: hidden; min-height: 180px;
+  display: grid; place-items: center;
+}
+#screen-fitko .fk-photo svg { width: 70%; }
+#screen-fitko .fk-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#screen-fitko .fk-photo img:not([src]),
+#screen-fitko .fk-photo img[src=""] { display: none; }
+#screen-fitko .fk-slider { position: relative; height: 220px; border-radius: 14px; overflow: hidden; background: var(--fk-surface-2); }
+#screen-fitko .fk-slider img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#screen-fitko .fk-slider input[type="range"] { position: absolute; left: 8px; right: 8px; bottom: 8px; width: auto; }
+
+#screen-fitko .fk-metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+#screen-fitko .fk-metrics .fk-card { padding: 9px; }
+#screen-fitko .fk-metrics strong { font-size: 15px; font-weight: 800; }
+
+#screen-fitko .fk-ring-label {
+  position: absolute; inset: 0; display: grid; place-items: center; text-align: center; line-height: 1.05;
+  font-size: 12px; font-weight: 800;
+}
+#screen-fitko .fk-ring-wrap { position: relative; width: 54px; height: 54px; flex: none; }
+#screen-fitko .fk-ring-label small { display: block; font-size: 9px; color: var(--fk-muted); font-weight: 650; }

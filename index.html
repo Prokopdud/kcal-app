@@ -12,7 +12,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon-180.png" />
   <link rel="icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="https://fonts.bunny.net/css?family=inter:500,600,700,800" />
+  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="design/tokens.css?v=1" />
+  <link rel="stylesheet" href="design/components.css?v=2" />
+  <link rel="stylesheet" href="gym/gym.css?v=2" />
 </head>
 <body>
   <div class="phone" role="application" aria-label="Kcal">
@@ -82,6 +86,7 @@
           </div>
           <button type="button" class="streak" id="streak-pill" hidden>🔥 0 dní</button>
           <p class="balance" id="balance-line" hidden></p>
+          <div id="fitko-today"></div>
           <div class="quick" role="toolbar" aria-label="Rychlé akce">
             <button type="button" class="q-plus" id="quick-add" aria-label="Přidat jídlo">+</button>
             <button type="button" class="q-scan" id="quick-scan" aria-label="Skenovat čárový kód">
@@ -201,6 +206,10 @@
         <div id="pantry-list"></div>
       </section>
 
+      <section class="screen" id="screen-fitko" aria-label="Fitko">
+        <div id="fitko-root"></div>
+      </section>
+
       <section class="screen" id="screen-mikro">
         <button type="button" class="back-link" data-go="vice">‹ Více</button>
         <h1 class="page-title">Mikronutrienty</h1>
@@ -218,6 +227,10 @@
         <button type="button" class="nav-btn" data-nav="progres">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"></path></svg>
           Progres
+        </button>
+        <button type="button" class="nav-btn" data-nav="fitko">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 8v8M17.5 8v8M4 10.5v3M20 10.5v3M6.5 12h11"></path></svg>
+          Fitko
         </button>
         <button type="button" class="nav-btn" data-nav="jidla">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v8a2 2 0 0 0 2 2 2 2 0 0 0 2-2V3M8 13v8M16 3c2 3 2 6 0 8v10"></path></svg>
@@ -411,8 +424,15 @@
     </div>
   </div>
 
-  <script src="data.js?v=8"></script>
-  <script src="config.js?v=8"></script>
-  <script src="app.js?v=9"></script>
+  <script src="data.js?v=9"></script>
+  <script src="config.js?v=9"></script>
+  <script src="app.js?v=10"></script>
+  <script src="gym/catalog.js?v=1"></script>
+  <script src="gym/gym-calc.js?v=1"></script>
+  <script src="gym/gym-charts.js?v=1"></script>
+  <script src="gym/gym-offline.js?v=1"></script>
+  <script src="gym/gym-photos.js?v=1"></script>
+  <script src="gym/gym-data.js?v=1"></script>
+  <script src="gym/gym.js?v=3"></script>
 </body>
 </html>

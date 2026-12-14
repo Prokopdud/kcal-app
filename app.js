@@ -4,7 +4,7 @@
   const UI_KEY = 'kcal-app-ui-v1';
   const ACT_KEY = 'kcal-app-activities-v1';
   const AMOUNT_KEY = 'kcal-app-amount-v1';
-  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro'];
+  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko'];
   const WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
   const SALT_GOAL = 5;
   const SUGAR_GOAL = 50;
@@ -666,7 +666,7 @@
       supabase.from('diary_entries').select('*').gte('eaten_on', diarySince).order('id', { ascending: true }),
       supabase.from('user_goals').select('id, effective_from, kcal, protein_g, carbs_g, fat_g, fiber_g').order('effective_from'),
       supabase.from('water_logs').select('id, logged_at, ml').order('logged_at', { ascending: false }).limit(180),
-      supabase.from('weight_logs').select('id, logged_on, kg').order('logged_on', { ascending: false }).limit(60),
+      supabase.from('weight_logs').select('id, logged_on, kg').order('logged_on', { ascending: false }).limit(400),
     ]);
     if (diaryRes.error) throw diaryRes.error;
     if (goalsRes.error) throw goalsRes.error;
@@ -1083,9 +1083,10 @@
   }
 
   function routeFromHash() {
-    const raw = (location.hash || '').replace(/^#/, '');
+    const raw = decodeURIComponent((location.hash || '').replace(/^#/, ''));
     if (!raw || raw.includes('=') || raw.includes('&')) return 'prehled';
     if (raw === 'dnes' || raw === 'pridat') return 'prehled';
+    if (raw === 'fitko' || raw.startsWith('fitko/')) return raw;
     return APP_ROUTES.includes(raw) ? raw : 'prehled';
   }
 
@@ -1098,6 +1099,7 @@
 
   function navKey(name) {
     if (name === 'zasoby' || name === 'mikro' || name === 'nastaveni') return 'vice';
+    if (String(name).startsWith('fitko')) return 'fitko';
     return name;
   }
 
@@ -1121,6 +1123,7 @@
         await loadAll(session);
         appUserId = session.user.id;
         cleanAuthHash();
+        publishApi();
         showShell('app');
         navigate(routeFromHash());
       } catch (err) {
@@ -1344,6 +1347,7 @@
     renderNutrients();
     renderMeals();
     renderWater();
+    if (window.Fitko) window.Fitko.paintToday();
   }
 
   function renderProgres() {
@@ -1485,16 +1489,24 @@
 
   function navigate(name) {
     if (name === 'dnes' || name === 'pridat') name = 'prehled';
-    if (!APP_ROUTES.includes(name)) name = 'prehled';
+    const fitko = String(name).startsWith('fitko');
+    if (!fitko && !APP_ROUTES.includes(name)) name = 'prehled';
     openMenu = null;
     const hash = '#' + name;
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
     document.querySelectorAll('.screen').forEach((screen) => {
-      screen.classList.toggle('active', screen.id === 'screen-' + name);
+      screen.classList.toggle('active', screen.id === 'screen-' + (fitko ? 'fitko' : name));
     });
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.nav === navKey(name));
     });
+    const top = document.getElementById('topbar');
+    if (top && !document.getElementById('bottom-nav').hidden) top.hidden = fitko;
+    if (fitko) {
+      if (window.Fitko) window.Fitko.open(name);
+      return;
+    }
+    if (top) top.hidden = document.getElementById('bottom-nav').hidden;
     renderScreen(name);
   }
 
@@ -2331,33 +2343,56 @@
     toast('Aktivita zapsaná. Drží se jen v tomhle prohlížeči.');
   }
 
-  async function saveWeight(event) {
-    event.preventDefault();
-    const kg = num(document.getElementById('weight-input').value);
-    if (!Number.isFinite(kg) || kg <= 0 || kg > 500) {
-      toast('Váhu zadej v kg.');
-      return;
-    }
-    const date = todayISO();
+  async function saveWeightKg(kg, date) {
+    const day = date || todayISO();
+    if (!Number.isFinite(kg) || kg <= 0 || kg > 500) return { error: 'Váhu zadej v kg.' };
+    const rounded = round(kg, 1);
     if (previewMode) {
-      state.weights = state.weights.filter((row) => row.logged_on !== date);
-      state.weights.push({ id: Date.now(), logged_on: date, kg });
-      renderProgres();
-      toast('Váha uložená.');
-      return;
+      state.weights = state.weights.filter((row) => row.logged_on !== day);
+      state.weights.push({ id: Date.now(), logged_on: day, kg: rounded });
+      if (activeScreen() === 'progres') renderProgres();
+      notifyFitko();
+      return { ok: true };
     }
     const { data, error } = await supabase.from('weight_logs').upsert({
       user_id: sessionUser.id,
-      logged_on: date,
-      kg: round(kg, 1),
+      logged_on: day,
+      kg: rounded,
     }, { onConflict: 'user_id,logged_on' }).select('id, logged_on, kg').single();
-    if (error) {
-      toast('Váhu se nepodařilo uložit.');
-      return;
-    }
+    if (error) return { error: 'Váhu se nepodařilo uložit.' };
     state.weights = state.weights.filter((row) => row.logged_on !== data.logged_on).concat(data);
-    renderProgres();
-    toast('Váha uložená.');
+    if (activeScreen() === 'progres') renderProgres();
+    notifyFitko();
+    return { ok: true };
+  }
+
+  async function saveWeight(event) {
+    event.preventDefault();
+    const res = await saveWeightKg(num(document.getElementById('weight-input').value));
+    toast(res.error || 'Váha uložená.');
+  }
+
+  function notifyFitko() {
+    document.dispatchEvent(new CustomEvent('kcal-data'));
+  }
+
+  function publishApi() {
+    window.KcalApp = {
+      get ready() { return state.ready; },
+      get preview() { return previewMode; },
+      get client() { return supabase; },
+      get userId() { return sessionUser ? sessionUser.id : null; },
+      todayISO,
+      addDays,
+      formatDate,
+      formatLong,
+      dayTotals,
+      weights() { return state.weights.slice(); },
+      saveWeight: saveWeightKg,
+      toast,
+      navigate,
+    };
+    document.dispatchEvent(new CustomEvent('kcal-ready'));
   }
 
   function readGoalsForm() {
@@ -2746,11 +2781,14 @@
     ];
     state.water = [{ id: 1, date: today, ml: 500 }, { id: 2, date: today, ml: 250 }];
     if (!activities[today] || !activities[today].length) activities[today] = [{ id: 'a1', name: 'Běh 30 min', kcal: 300 }];
-    state.weights = [
-      { id: 1, logged_on: addDays(today, -6), kg: 82.4 },
-      { id: 2, logged_on: today, kg: 81.6 },
-    ];
+    const kilos = [79.6, 79.2, 79.4, 78.9, 79.0, 78.6, 78.8, 78.3, 78.5, 78.1, 78.4, 78.0, 78.2, 77.9, 78.1, 77.8, 78.0, 77.7, 78.4];
+    state.weights = kilos.map((kg, index) => ({
+      id: index + 1,
+      logged_on: addDays(today, -(kilos.length - 1 - index)),
+      kg,
+    }));
     sessionUser = { id: 'preview', email: 'nahled@kcal.app' };
+    publishApi();
     showShell('app');
     navigate(routeFromHash());
   }
@@ -3023,11 +3061,13 @@
         setUnitMenu(false);
         return;
       }
+      if (window.Fitko && window.Fitko.closeSheet()) return;
       closeTopSheet();
       return;
     }
     if (event.target.closest('input, textarea, select')) return;
     if (!state.ready) return;
+    if (activeScreen() === 'fitko') return;
     if (event.key === 'ArrowLeft') setSelectedDate(addDays(state.selectedDate, -1));
     if (event.key === 'ArrowRight') setSelectedDate(addDays(state.selectedDate, 1));
   });
