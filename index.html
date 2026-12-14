@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon-180.png" />
   <link rel="icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <div class="phone" role="application" aria-label="Kcal">
@@ -294,19 +294,24 @@
         </div>
         <p class="sheet-sub" id="amount-sub"></p>
         <div class="meal-chips" id="meal-chips" aria-label="Jídlo"></div>
-        <div class="gram-step">
-          <button type="button" id="gram-minus" aria-label="Uber 10 g">−</button>
-          <div class="gram-field">
-            <input id="gram-input" type="number" inputmode="decimal" min="0" step="1" aria-label="Gramy" />
-            <span>g</span>
+        <div class="portion-row">
+          <div class="portion-count">
+            <span class="portion-kicker" id="count-label">Počet</span>
+            <div class="count-step">
+              <button type="button" id="count-minus" aria-label="Uber počet o 1">−</button>
+              <input id="count-input" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-labelledby="count-label" />
+              <button type="button" id="count-plus" aria-label="Přidej k počtu 1">+</button>
+            </div>
           </div>
-          <button type="button" id="gram-plus" aria-label="Přidej 10 g">+</button>
+          <div class="portion-unit">
+            <span class="portion-kicker">Jednotka</span>
+            <button type="button" id="unit-toggle" class="unit-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="unit-menu">
+              <span id="unit-current">100 g</span>
+              <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+            </button>
+          </div>
         </div>
-        <div class="pack-row" id="quick-grams"></div>
-        <div class="pack-row">
-          <button type="button" id="pack-btn" class="pack-btn" hidden>Celé balení</button>
-          <button type="button" id="piece-btn" class="pack-btn" hidden>1 kus</button>
-        </div>
+        <div id="unit-menu" class="unit-menu" role="listbox" aria-label="Jednotka" hidden></div>
         <div class="macro-preview" id="amount-preview"></div>
         <button type="button" id="amount-delete" class="btn-danger" hidden>Smazat</button>
       </div>
@@ -408,6 +413,6 @@
 
   <script src="data.js?v=8"></script>
   <script src="config.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
