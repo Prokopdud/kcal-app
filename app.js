@@ -29,6 +29,11 @@
     { name: 'Kolo 30 min', kcal: 250 },
     { name: 'Posilování 40 min', kcal: 220 },
   ];
+  const SWIPE_OPEN_RATIO = 0.35;
+  const SWIPE_DELETE_RATIO = 0.7;
+  const SWIPE_FLING = 1.15;
+  const SWIPE_AXIS = 8;
+  const DIARY_UNDO_MS = 4000;
 
   const previewMode = new URLSearchParams(location.search).has('nahled');
   const initialHash = location.hash || '';
@@ -60,6 +65,13 @@
   let saving = false;
   let ringShown = null;
   let suppressClick = false;
+  let openSwipeId = null;
+  let entryDrag = null;
+  let suppressEntryUntil = 0;
+  let ghostClickTimer = 0;
+  let diaryUndo = null;
+  let swipeEpoch = 0;
+  let scrollGuardUntil = 0;
   let sessionUser = null;
   let appUserId = null;
   let activeLoad = null;
@@ -487,10 +499,40 @@
 
   function toast(msg, ms) {
     const el = document.getElementById('toast');
+    el.classList.remove('toast-action');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toast._t);
     toast._t = setTimeout(() => el.classList.remove('show'), ms || 2400);
+  }
+
+  function showUndoToast(run) {
+    const el = document.getElementById('toast');
+    clearTimeout(toast._t);
+    const label = document.createElement('span');
+    label.textContent = 'Smazáno';
+    const dot = document.createElement('span');
+    dot.className = 'toast-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    dot.textContent = '·';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = 'Vrátit';
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      clearTimeout(toast._t);
+      el.classList.remove('show', 'toast-action');
+      run();
+    });
+    el.classList.add('toast-action');
+    el.replaceChildren(label, dot, btn);
+    el.classList.add('show');
+    toast._t = setTimeout(() => {
+      el.classList.remove('show', 'toast-action');
+      if (!el.classList.contains('show')) el.replaceChildren();
+    }, DIARY_UNDO_MS);
   }
 
   function persistUi() {
@@ -1283,10 +1325,18 @@
         const protein = entry.protein == null ? '—' : round(entry.protein, 1);
         const carbs = entry.carbs == null ? '—' : round(entry.carbs, 1);
         const fat = entry.fat == null ? '—' : round(entry.fat, 1);
-        return `<button type="button" class="entry" data-entry="${esc(entry.id)}">
-          <span><span class="food-name">${esc(entry.name || 'Jídlo')}</span><span class="meta">${entry.grams} g · B ${protein} · S ${carbs} · T ${fat}</span></span>
-          <span class="kcal">${entry.kcal == null ? '—' : round(entry.kcal)} kcal</span>
-        </button>`;
+        return `<div class="entry-swipe${openSwipeId === entry.id ? ' is-open' : ''}" data-swipe="${esc(entry.id)}">
+          <div class="entry-under">
+            <button type="button" class="entry-delete" data-swipe-delete tabindex="-1" aria-hidden="true" aria-label="Smazat ${esc(entry.name || 'jídlo')}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"></path></svg>
+              <span>Smazat</span>
+            </button>
+          </div>
+          <button type="button" class="entry" data-entry="${esc(entry.id)}">
+            <span class="entry-main"><span class="food-name">${esc(entry.name || 'Jídlo')}</span><span class="meta">${entry.grams} g · B ${protein} · S ${carbs} · T ${fat}</span></span>
+            <span class="kcal">${entry.kcal == null ? '—' : round(entry.kcal)} kcal</span>
+          </button>
+        </div>`;
       }).join('');
       const menu = openMenu === meal.id
         ? `<div class="meal-pop"><button type="button" class="pack-btn" data-clear-meal="${meal.id}">Smazat položky</button></div>`
@@ -1304,6 +1354,11 @@
         <div class="meal-body">${menu}${rows || '<div class="empty-meal">Zatím prázdné</div>'}</div>
       </section>`;
     }).join('');
+    if (openSwipeId) {
+      const kept = box.querySelector(`.entry-swipe[data-swipe="${cssAttr(openSwipeId)}"]`);
+      if (kept) setDeleteExposed(kept, true);
+      else openSwipeId = null;
+    }
   }
 
   function renderWater() {
@@ -1313,7 +1368,7 @@
     document.getElementById('water-fill').style.width = Math.min(100, (ml / WATER_GOAL) * 100) + '%';
   }
 
-  function renderPrehled() {
+  function paintOverview() {
     const totals = dayTotals(state.selectedDate);
     const goal = goalsFor(state.selectedDate);
     const burned = activityKcal(state.selectedDate);
@@ -1345,6 +1400,10 @@
       balance.hidden = true;
     }
     renderNutrients();
+  }
+
+  function renderPrehled() {
+    paintOverview();
     renderMeals();
     renderWater();
     if (window.Fitko) window.Fitko.paintToday();
@@ -1492,6 +1551,7 @@
     const fitko = String(name).startsWith('fitko');
     if (!fitko && !APP_ROUTES.includes(name)) name = 'prehled';
     openMenu = null;
+    openSwipeId = null;
     const hash = '#' + name;
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
     document.querySelectorAll('.screen').forEach((screen) => {
@@ -1982,17 +2042,21 @@
     }
   }
 
+  async function deleteDiaryEntryNow(entry) {
+    if (previewMode || !entry || entry.dbId == null) return;
+    const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
+    if (error) throw error;
+    await refreshPantry();
+  }
+
   async function deleteEntry(id) {
     const entry = state.diary.find((item) => item.id === id);
     if (!entry || saving) return;
     if (!window.confirm(`Smazat „${entry.name}“ (${entry.grams} g)?`)) return;
     saving = true;
     try {
-      if (!previewMode) {
-        const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
-        if (error) throw error;
-        await refreshPantry();
-      }
+      if (diaryUndo && !diaryUndo.done) await commitDiaryUndo(diaryUndo);
+      await deleteDiaryEntryNow(entry);
       state.diary = state.diary.filter((item) => item.id !== id);
       closeAmount();
       toast('Smazáno.');
@@ -2009,6 +2073,7 @@
     const items = entriesForMeal(state.selectedDate, mealId);
     if (!items.length) return;
     if (!window.confirm(`Smazat ${mealLabel(mealId).toLowerCase()} (${items.length})?`)) return;
+    if (diaryUndo && !diaryUndo.done) await commitDiaryUndo(diaryUndo);
     for (const entry of items) {
       if (!previewMode && entry.dbId) {
         const { error } = await supabase.from('diary_entries').delete().eq('id', entry.dbId);
@@ -2726,6 +2791,340 @@
     else openMenu = null;
   }
 
+  function cssAttr(value) {
+    const text = String(value);
+    if (window.CSS && typeof CSS.escape === 'function') return CSS.escape(text);
+    return text.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+  }
+
+  function motionOff() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function swipeOpenPx(el) {
+    const n = parseFloat(getComputedStyle(el).getPropertyValue('--swipe-open'));
+    return Number.isFinite(n) && n > 0 ? n : 88;
+  }
+
+  function setDeleteExposed(el, exposed) {
+    const btn = el && el.querySelector('[data-swipe-delete]');
+    if (!btn) return;
+    btn.tabIndex = exposed ? 0 : -1;
+    btn.setAttribute('aria-hidden', exposed ? 'false' : 'true');
+  }
+
+  function shiftEntry(el, x) {
+    const face = el.querySelector('.entry');
+    if (!face) return;
+    const slide = Math.min(0, x);
+    face.style.transform = `translate3d(${slide}px,0,0)`;
+    const back = -slide;
+    face.querySelectorAll('.entry-main, .kcal').forEach((node) => {
+      node.style.transform = back ? `translate3d(${back}px,0,0)` : '';
+    });
+  }
+
+  function clearShift(el) {
+    const face = el.querySelector('.entry');
+    if (!face) return;
+    face.style.transform = '';
+    face.querySelectorAll('.entry-main, .kcal').forEach((node) => { node.style.transform = ''; });
+  }
+
+  function restClosed(el) {
+    if (!el) return;
+    const face = el.querySelector('.entry');
+    el.classList.remove('is-open', 'is-dragging');
+    setDeleteExposed(el, false);
+    if (openSwipeId === el.dataset.swipe) openSwipeId = null;
+    if (!face) return;
+    requestAnimationFrame(() => {
+      if (face.isConnected) clearShift(el);
+    });
+  }
+
+  function restOpen(el) {
+    if (!el) return;
+    closeOpenSwipes(el.dataset.swipe);
+    el.classList.remove('is-dragging');
+    el.classList.add('is-open');
+    setDeleteExposed(el, true);
+    openSwipeId = el.dataset.swipe;
+    const face = el.querySelector('.entry');
+    if (!face) return;
+    requestAnimationFrame(() => {
+      if (face.isConnected) clearShift(el);
+    });
+  }
+
+  function closeOpenSwipes(exceptId) {
+    document.querySelectorAll('#meals .entry-swipe.is-open').forEach((el) => {
+      if (exceptId && el.dataset.swipe === exceptId) return;
+      restClosed(el);
+    });
+  }
+
+  function mealSectionId(mealId) {
+    return mealId === 'svacina' ? 'odpoledni' : mealId;
+  }
+
+  function revealMeal(mealId) {
+    mealOpen[mealSectionId(mealId)] = true;
+  }
+
+  function paintMealKcal(mealId) {
+    const sectionId = mealSectionId(mealId);
+    const section = document.querySelector(`#meals .meal[data-meal="${cssAttr(sectionId)}"]`);
+    if (!section) return;
+    const items = entriesForMeal(state.selectedDate, sectionId);
+    const kcal = round(items.reduce((sum, entry) => sum + (num(entry.kcal) || 0), 0));
+    const label = section.querySelector('.meal-kcal');
+    if (label) label.textContent = kcal ? kcal + ' kcal' : '';
+  }
+
+  function takeDiaryEntry(id) {
+    const index = state.diary.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    const [entry] = state.diary.splice(index, 1);
+    return { entry, index };
+  }
+
+  function restoreDiaryEntry(entry, index) {
+    const at = Math.max(0, Math.min(index, state.diary.length));
+    state.diary.splice(at, 0, entry);
+  }
+
+  async function commitDiaryUndo(slot) {
+    if (!slot || slot.done) return;
+    if (diaryUndo === slot) diaryUndo = null;
+    slot.done = true;
+    clearTimeout(slot.timer);
+    try {
+      await deleteDiaryEntryNow(slot.entry);
+    } catch (err) {
+      console.warn(err);
+      restoreDiaryEntry(slot.entry, slot.index);
+      revealMeal(slot.entry.meal);
+      swipeEpoch += 1;
+      renderPrehled();
+      toast('Smazání se nepovedlo.', 3200);
+    }
+  }
+
+  function queueDiaryUndo(entry, index) {
+    const prev = diaryUndo;
+    if (prev && !prev.done) {
+      prev.done = true;
+      clearTimeout(prev.timer);
+      diaryUndo = null;
+      void deleteDiaryEntryNow(prev.entry).catch((err) => {
+        console.warn(err);
+        restoreDiaryEntry(prev.entry, prev.index);
+        revealMeal(prev.entry.meal);
+        swipeEpoch += 1;
+        renderPrehled();
+        if (diaryUndo && !diaryUndo.done) showUndoToast(() => undoDiaryDelete(diaryUndo));
+        else toast('Smazání se nepovedlo.', 3200);
+      });
+    }
+    const slot = { entry, index, done: false, timer: 0 };
+    diaryUndo = slot;
+    slot.timer = setTimeout(() => { void commitDiaryUndo(slot); }, DIARY_UNDO_MS);
+    showUndoToast(() => undoDiaryDelete(slot));
+  }
+
+  function undoDiaryDelete(slot) {
+    if (!slot || slot.done || diaryUndo !== slot) return;
+    slot.done = true;
+    clearTimeout(slot.timer);
+    diaryUndo = null;
+    swipeEpoch += 1;
+    restoreDiaryEntry(slot.entry, slot.index);
+    revealMeal(slot.entry.meal);
+    if (openSwipeId === slot.entry.id) openSwipeId = null;
+    renderPrehled();
+    toast('Vráceno.');
+  }
+
+  function animateRowAway(el, done) {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      done();
+    };
+    if (!el || !el.isConnected || motionOff()) {
+      finish();
+      return;
+    }
+    const height = el.getBoundingClientRect().height;
+    el.classList.remove('is-dragging');
+    el.classList.add('is-collapsing');
+    el.style.height = height + 'px';
+    void el.offsetHeight;
+    requestAnimationFrame(() => {
+      if (!el.isConnected) {
+        finish();
+        return;
+      }
+      el.style.height = '0px';
+      el.style.opacity = '0';
+    });
+    const onEnd = (event) => {
+      if (event.target === el && event.propertyName === 'height') finish();
+    };
+    el.addEventListener('transitionend', onEnd);
+    setTimeout(finish, 420);
+  }
+
+  function beginSwipeDelete(id) {
+    if (saving) return;
+    const taken = takeDiaryEntry(id);
+    if (!taken) return;
+    const epoch = ++swipeEpoch;
+    if (openSwipeId === id) openSwipeId = null;
+    scrollGuardUntil = performance.now() + 480;
+    const el = document.querySelector(`#meals .entry-swipe[data-swipe="${cssAttr(id)}"]`);
+    paintOverview();
+    paintMealKcal(taken.entry.meal);
+    queueDiaryUndo(taken.entry, taken.index);
+    animateRowAway(el, () => {
+      if (epoch !== swipeEpoch) return;
+      renderMeals();
+    });
+  }
+
+  function endEntryPointer() {
+    window.removeEventListener('pointermove', onEntryPointerMove);
+    window.removeEventListener('pointerup', onEntryPointerUp);
+    window.removeEventListener('pointercancel', onEntryPointerUp);
+  }
+
+  function onEntryPointerDown(event) {
+    if (event.button != null && event.button !== 0) return;
+    const wrap = event.target.closest('.entry-swipe');
+    if (!wrap || wrap.classList.contains('is-collapsing')) return;
+    if (entryDrag) onEntryPointerUp(null, true);
+    const openPx = swipeOpenPx(wrap);
+    entryDrag = {
+      id: wrap.dataset.swipe,
+      el: wrap,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origin: wrap.classList.contains('is-open') ? -openPx : 0,
+      x: wrap.classList.contains('is-open') ? -openPx : 0,
+      axis: null,
+      width: wrap.getBoundingClientRect().width || 1,
+      lastX: event.clientX,
+      lastT: performance.now(),
+      t0: performance.now(),
+      velocity: 0,
+    };
+    if (openSwipeId && openSwipeId !== wrap.dataset.swipe) closeOpenSwipes();
+    window.addEventListener('pointermove', onEntryPointerMove, { passive: false });
+    window.addEventListener('pointerup', onEntryPointerUp);
+    window.addEventListener('pointercancel', onEntryPointerUp);
+  }
+
+  function onEntryPointerMove(event) {
+    const drag = entryDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.axis) {
+      if (Math.hypot(dx, dy) < SWIPE_AXIS) return;
+      drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (drag.axis === 'y') {
+        window.removeEventListener('pointermove', onEntryPointerMove);
+        return;
+      }
+      drag.el.classList.add('is-dragging');
+      try { drag.el.setPointerCapture(event.pointerId); } catch (_) {}
+    }
+    if (drag.axis !== 'x') return;
+    if (event.cancelable) event.preventDefault();
+    const now = performance.now();
+    const dt = now - drag.lastT;
+    if (dt >= 8 && dt < 64) {
+      const inst = (event.clientX - drag.lastX) / dt;
+      drag.velocity = drag.velocity * 0.4 + inst * 0.6;
+    } else if (dt >= 64) drag.velocity = 0;
+    drag.lastX = event.clientX;
+    drag.lastT = now;
+    let x = drag.origin + dx;
+    const limit = -drag.width;
+    if (x < limit) x = limit + (x - limit) * 0.15;
+    if (x > 0) x = x * 0.2;
+    drag.x = x;
+    shiftEntry(drag.el, x);
+  }
+
+  function onEntryPointerUp(event, force) {
+    const drag = entryDrag;
+    if (!drag) return;
+    if (!force && event && event.pointerId != null && event.pointerId !== drag.pointerId) return;
+    entryDrag = null;
+    endEntryPointer();
+    scrollGuardUntil = performance.now() + 120;
+    try { drag.el.releasePointerCapture(drag.pointerId); } catch (_) {}
+    const moved = event ? Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) : 0;
+    if (drag.axis !== 'x' || !drag.el.isConnected) {
+      drag.el.classList.remove('is-dragging');
+      if (drag.axis || moved > SWIPE_AXIS) armGhostClick(400);
+      return;
+    }
+    armGhostClick(120);
+    const dist = Math.max(0, -drag.x);
+    const ratio = dist / Math.max(drag.width, 1);
+    const elapsed = performance.now() - drag.t0;
+    const flicked = elapsed < 360;
+    const flingLeft = flicked && drag.velocity < -SWIPE_FLING && dist > 48;
+    const flingRight = flicked && drag.velocity > SWIPE_FLING;
+    if (!flingRight && (ratio >= SWIPE_DELETE_RATIO || flingLeft)) {
+      beginSwipeDelete(drag.id);
+      return;
+    }
+    if (ratio >= SWIPE_OPEN_RATIO && !flingRight) restOpen(drag.el);
+    else restClosed(drag.el);
+  }
+
+  function armGhostClick(ms) {
+    const until = performance.now() + ms;
+    suppressEntryUntil = until;
+    clearTimeout(ghostClickTimer);
+    ghostClickTimer = setTimeout(() => {
+      if (suppressEntryUntil === until) suppressEntryUntil = 0;
+    }, ms + 30);
+  }
+
+  function onDiaryScroll() {
+    if (entryDrag || performance.now() < scrollGuardUntil) return;
+    if (openSwipeId) closeOpenSwipes();
+  }
+
+  function onOutsidePointerDown(event) {
+    if (!openSwipeId || entryDrag) return;
+    if (event.target.closest('.entry-swipe.is-open')) return;
+    closeOpenSwipes();
+  }
+
+  function bindDiarySwipe() {
+    const box = document.getElementById('meals');
+    box.addEventListener('pointerdown', onEntryPointerDown);
+    document.getElementById('screens').addEventListener('scroll', onDiaryScroll, { passive: true });
+    document.addEventListener('pointerdown', onOutsidePointerDown);
+    window.addEventListener('pagehide', () => {
+      const slot = diaryUndo;
+      if (!slot || slot.done) return;
+      slot.done = true;
+      diaryUndo = null;
+      clearTimeout(slot.timer);
+      if (previewMode || !slot.entry || slot.entry.dbId == null || !supabase) return;
+      void supabase.from('diary_entries').delete().eq('id', slot.entry.dbId);
+    });
+  }
+
   function bindSwipe(el) {
     let swipe = null;
     el.addEventListener('pointerdown', (event) => {
@@ -2875,8 +3274,20 @@
       void clearMeal(clear.dataset.clearMeal);
       return;
     }
+    const del = event.target.closest('[data-swipe-delete]');
+    if (del) {
+      const wrap = del.closest('.entry-swipe');
+      if (wrap && performance.now() >= suppressEntryUntil) beginSwipeDelete(wrap.dataset.swipe);
+      return;
+    }
     const entry = event.target.closest('[data-entry]');
     if (entry) {
+      if (performance.now() < suppressEntryUntil) return;
+      const wrap = entry.closest('.entry-swipe');
+      if (wrap && wrap.classList.contains('is-open')) {
+        restClosed(wrap);
+        return;
+      }
       const row = state.diary.find((item) => item.id === entry.dataset.entry);
       if (row) void openEntryAmount(row);
       return;
@@ -2902,6 +3313,7 @@
   });
   bindSwipe(document.getElementById('week-days'));
   bindSwipe(document.querySelector('.hero-card'));
+  bindDiarySwipe();
 
   document.getElementById('scan-stop').addEventListener('click', stopScan);
   document.getElementById('barcode-go').addEventListener('click', () => { void applyBarcode(document.getElementById('barcode').value); });
