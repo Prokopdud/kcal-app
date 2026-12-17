@@ -42,6 +42,7 @@ Nic z toho se nenasazuje samo a nemění tabulky jídelníčku. Pořadí v SQL e
 2. `supabase/migrations/20261215120100_gym_body.sql` — míry, metadata fotek, privátní bucket `progress-photos` a pravidla Storage
 3. `supabase/migrations/20261215120200_sleep_logs.sql` — `sleep_logs` a `obsidian_sync_state`
 4. `supabase/migrations/20261215120300_daily_overview.sql` — pohled přes jídlo, váhu a trénink (jen čtení)
+5. `supabase/migrations/20261217120000_exercise_setup.sql` — název a provedení cviku (sklon, úchop, pozice) a schování cviku ze seznamu. Vestavěný cvik se nepřepisuje. Dokud migrace neběží, nastavení platí v otevřeném tréninku a po obnovení stránky se z účtu nenačte.
 
 Dokud neběží, přihlášené Fitko ukáže, že čeká na migraci. Náhled `?nahled=1` funguje i bez nich.
 

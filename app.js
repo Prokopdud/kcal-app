@@ -2455,6 +2455,7 @@
       weights() { return state.weights.slice(); },
       saveWeight: saveWeightKg,
       toast,
+      showUndo: showUndoToast,
       navigate,
     };
     document.dispatchEvent(new CustomEvent('kcal-ready'));
