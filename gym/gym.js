@@ -21,6 +21,7 @@
   let booted = false;
   let prTimer = null;
   let api = null;
+  let noteRenderHold = false;
 
   function esc(value) {
     return String(value ?? '')
@@ -231,13 +232,16 @@
           <button type="button" class="fk-check${set.completed ? ' on' : ''}" data-action="check" data-set="${set.id}" aria-label="Odškrtnout sérii">${set.completed ? '✓' : ''}</button>
         </div>${rirOpen ? `<div class="fk-rir-pick">${[0, 1, 2, 3, 4].map((n) => `<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="${n}" class="${set.rir === n ? 'on' : ''}">${n}</button>`).join('')}<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="">×</button></div>` : ''}`;
       }).join('');
-      return `<div class="fk-card">
+      const prevNote = previousNoteText(session, block);
+      return `<div class="fk-card" data-exercise-card="${block.id}">
         <div class="fk-ex-head">
           <div class="fk-ex-name">${esc(name)}</div>
           <button type="button" class="fk-link" data-go="fitko/cvik/${esc(block.exercise_id)}">Historie ›</button>
         </div>
         <div class="fk-sethead"><span></span><span>Minule</span><span>kg</span><span>opak.</span><span>RIR</span><span></span></div>
         ${rows || '<p class="fk-note">Zatím žádná série.</p>'}
+        ${prevNote ? `<p class="fk-prev-note">Minule: ${esc(prevNote)}</p>` : ''}
+        <input type="text" class="fk-ex-note" maxlength="500" data-field="ex-note" data-block="${block.id}" placeholder="Poznámka k cviku…" aria-label="${esc(`Poznámka k cviku ${name}`)}" value="${esc(block.notes || '')}" autocomplete="off" enterkeyhint="done" />
         <div class="fk-row">
           <button type="button" class="fk-link" data-action="add-set" data-block="${block.id}">+ série</button>
           <button type="button" class="fk-muted-link" data-action="warmup" data-set="${(active || block.sets[block.sets.length - 1] || {}).id || ''}">Rozcvička</button>
@@ -261,6 +265,13 @@
       ${session.ended_at ? '' : '<button type="button" class="fk-btn-ghost" data-action="discard">Zahodit trénink</button>'}
       ${sheetHtml(session)}
     </div>`;
+  }
+
+  function previousNoteText(session, block) {
+    const prev = data().previousBlock(block.exercise_id, session.started_at);
+    const text = prev ? String(prev.notes || '').trim() : '';
+    if (!text || text === String(block.notes || '').trim()) return '';
+    return text;
   }
 
   function prevLabel(session, exerciseId, setIndex) {
@@ -543,8 +554,10 @@
       const block = session.exercises.find((item) => item.exercise_id === id);
       if (!block) return;
       const text = block.sets.filter((set) => set.completed && set.set_type !== 'warmup').map((set) => `${calc().formatKg(set.weight_kg)}×${set.reps}`).join(' · ');
-      if (!text) return;
-      lines.push(`<div class="fk-hit"><span>${esc(api.formatDate(calc().pragueDay(session.started_at)))}</span><span class="fk-note">${esc(text)}</span></div>`);
+      const note = String(block.notes || '').trim();
+      if (!text && !note) return;
+      const right = text ? `<span class="fk-note">${esc(text)}</span>` : '';
+      lines.push(`<div class="fk-hit"><span>${esc(api.formatDate(calc().pragueDay(session.started_at)))}</span>${right}</div>${note ? `<p class="fk-saved-note">${esc(note)}</p>` : ''}`);
     });
     return `<div class="fk-stack">${chrome('fitko/progres')}<div class="fk-card"><div class="fk-title">${esc(meta ? meta.name : 'Cvik')}</div>${chart}${lines.join('') || '<p class="fk-note">Zatím bez sérií.</p>'}</div></div>`;
   }
@@ -644,8 +657,23 @@
   function render() {
     const el = document.getElementById('fitko-root');
     if (!el) return;
+    const active = document.activeElement;
+    const focus = active && el.contains(active) && active.dataset && active.dataset.field === 'ex-note'
+      ? { block: active.dataset.block, start: active.selectionStart, end: active.selectionEnd }
+      : null;
     applyTheme();
+    noteRenderHold = true;
     el.innerHTML = page();
+    noteRenderHold = false;
+    if (focus && focus.block) {
+      const next = el.querySelector(`input[data-field="ex-note"][data-block="${focus.block}"]`);
+      if (next) {
+        next.focus({ preventScroll: true });
+        const start = focus.start == null ? next.value.length : focus.start;
+        const end = focus.end == null ? start : focus.end;
+        try { next.setSelectionRange(start, end); } catch (err) { /* ignore */ }
+      }
+    }
     tick();
     void hydratePhotos();
   }
@@ -927,6 +955,10 @@
       data().touchSet(set);
       return;
     }
+    if (el.dataset.field === 'ex-note') {
+      data().setExerciseNote(el.dataset.block, el.value);
+      return;
+    }
     if (el.dataset.field === 'title') {
       void data().rename(el.dataset.session, el.value);
       return;
@@ -978,6 +1010,17 @@
     });
     el.addEventListener('input', onInput);
     el.addEventListener('change', (event) => { void onChange(event); });
+    el.addEventListener('focusout', (event) => {
+      const input = event.target;
+      if (!input || !input.dataset || input.dataset.field !== 'ex-note' || noteRenderHold) return;
+      const saved = data().commitExerciseNote(input.dataset.block);
+      if (input.isConnected && input.value !== saved) input.value = saved;
+    });
+    el.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !event.target.dataset || event.target.dataset.field !== 'ex-note') return;
+      event.preventDefault();
+      event.target.blur();
+    });
     const slot = document.getElementById('fitko-today');
     if (slot) {
       slot.addEventListener('click', (event) => {
