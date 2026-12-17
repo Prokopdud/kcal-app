@@ -235,7 +235,7 @@
   position: sticky; bottom: 0; background: var(--fk-surface);
   border: 1px solid var(--fk-line); border-radius: 18px; padding: 12px; display: grid; gap: 8px;
 }
-#screen-fitko .fk-modal {
+#screen-fitko .fk-confirm {
   position: fixed;
   inset: 0;
   z-index: 8;
@@ -244,7 +244,7 @@
   padding: 24px 16px;
   background: rgba(0, 0, 0, .62);
 }
-.screens:has(#screen-fitko .fk-modal) { z-index: 25; }
+.screens:has(#screen-fitko .fk-confirm) { z-index: 25; }
 #screen-fitko .fk-dialog {
   width: min(100%, 340px);
   background: var(--fk-surface);
@@ -321,3 +321,85 @@
 }
 #screen-fitko .fk-ring-wrap { position: relative; width: 54px; height: 54px; flex: none; }
 #screen-fitko .fk-ring-label small { display: block; font-size: 9px; color: var(--fk-muted); font-weight: 650; }
+
+#screen-fitko .fk-ex-id { min-width: 0; }
+#screen-fitko .fk-ex-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+#screen-fitko .fk-gear {
+  width: 32px; height: 32px; min-height: 32px; padding: 0;
+  border-radius: 10px; border: 1px solid var(--fk-line);
+  background: var(--fk-surface-2); color: var(--fk-accent);
+  display: grid; place-items: center;
+}
+#screen-fitko .fk-gear svg,
+#screen-fitko .fk-swipe-del svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+#screen-fitko .fk-setup { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#screen-fitko .fk-setup span {
+  background: var(--fk-surface-2); color: var(--fk-muted);
+  border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 650;
+}
+#screen-fitko .fk-field { display: grid; gap: 4px; }
+#screen-fitko .fk-field > span { color: var(--fk-muted); font-size: 12px; font-weight: 650; }
+#screen-fitko .fk-inline { display: flex; align-items: center; gap: 8px; }
+#screen-fitko .fk-inline input { width: 88px; }
+#screen-fitko .fk-inline em { font-style: normal; color: var(--fk-muted); font-weight: 750; }
+#screen-fitko .fk-choice {
+  text-align: left; width: 100%;
+  border: 1px solid var(--fk-line); background: var(--fk-surface-2);
+  border-radius: 14px; padding: 10px 12px; min-height: 52px;
+}
+#screen-fitko .fk-choice.on { border-color: var(--fk-accent); background: var(--fk-accent-soft); }
+#screen-fitko .fk-choice strong { display: block; font-size: 13.5px; font-weight: 750; }
+#screen-fitko .fk-choice span { display: block; color: var(--fk-muted); font-size: 12px; font-weight: 550; margin-top: 2px; }
+#screen-fitko .fk-modal {
+  position: fixed; inset: 0; z-index: 35;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+#screen-fitko .fk-modal-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .5); }
+#screen-fitko .fk-modal .fk-sheet {
+  position: relative; z-index: 1; width: min(430px, 100%);
+  margin: 0; border-radius: 20px 20px 0 0;
+  max-height: min(88dvh, 740px); overflow: auto;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+#screen-fitko .fk-swipe {
+  --fk-swipe: 88px;
+  position: relative; overflow: hidden; touch-action: pan-y;
+  border-radius: 12px;
+  -webkit-user-select: none; user-select: none;
+}
+#screen-fitko .fk-swipe input { -webkit-user-select: text; user-select: text; }
+#screen-fitko .fk-swipe-under {
+  position: absolute; inset: 0; display: flex; justify-content: flex-end;
+  pointer-events: none;
+}
+#screen-fitko .fk-swipe-del {
+  pointer-events: auto; width: var(--fk-swipe); height: 100%;
+  border: 0; border-radius: 12px; background: #ff453a; color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; font-size: 12px; font-weight: 800; min-height: 0; padding: 0;
+}
+#screen-fitko .fk-swipe-face {
+  position: relative; z-index: 1; width: 100%;
+  background: var(--fk-surface); overflow: hidden;
+  transition: transform .2s ease;
+}
+#screen-fitko .fk-swipe-face > * { transition: transform .2s ease; }
+#screen-fitko .fk-swipe.is-dragging .fk-swipe-face,
+#screen-fitko .fk-swipe.is-dragging .fk-swipe-face > * { transition: none; }
+#screen-fitko .fk-swipe.is-open .fk-swipe-face { transform: translate3d(calc(var(--fk-swipe) * -1), 0, 0); }
+#screen-fitko .fk-swipe.is-open .fk-swipe-face > * { transform: translate3d(var(--fk-swipe), 0, 0); }
+#screen-fitko .fk-swipe .fk-set.done { background: var(--fk-accent-soft); }
+#screen-fitko .fk-swipe .fk-set.active { background: var(--fk-surface-2); }
+#screen-fitko .fk-swipe .fk-hit { border-top: 0; background: var(--fk-surface); }
+#screen-fitko .fk-swipe.is-collapsing {
+  overflow: hidden; pointer-events: none;
+  transition: height .24s ease, opacity .24s ease, margin .24s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  #screen-fitko .fk-swipe-face,
+  #screen-fitko .fk-swipe-face > * { transition: none; }
+  #screen-fitko .fk-swipe.is-collapsing { transition: none; }
+}

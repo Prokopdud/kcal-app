@@ -17,12 +17,25 @@
     pr: null,
     rest: null,
     menu: false,
+    scope: 'forward',
+    setupBlock: null,
+    draft: null,
   };
   let route = 'fitko';
   let booted = false;
   let prTimer = null;
   let api = null;
   let noteRenderHold = false;
+  let openSwipeId = null;
+  let swipeDrag = null;
+  let suppressUntil = 0;
+  let swipeEpoch = 0;
+  let undoSlot = null;
+  const SWIPE_OPEN_RATIO = 0.35;
+  const SWIPE_DELETE_RATIO = 0.7;
+  const SWIPE_FLING = 1.15;
+  const SWIPE_AXIS = 8;
+  const UNDO_MS = 4000;
 
   function esc(value) {
     return String(value ?? '')
@@ -90,9 +103,34 @@
 
   function banners() {
     const bits = [];
+    const pending = data().pending || [];
     if (data().offline) bits.push('<div class="fk-banner">Bez sítě. Ukazuji poslední data z telefonu, nový zápis se odešle později.</div>');
-    if (data().pending && data().pending.length) bits.push('<div class="fk-banner">Část Fitka čeká na další SQL migraci (spánek, míry nebo fotky).</div>');
+    if (pending.some((key) => key !== 'setup')) bits.push('<div class="fk-banner">Část Fitka čeká na další SQL migraci (spánek, míry nebo fotky).</div>');
+    if (pending.includes('setup')) bits.push('<div class="fk-banner">Nastavení a schování cviků se tady ukáže hned. Do účtu se uloží až po SQL migraci 20261217120000_exercise_setup.sql.</div>');
     return bits.join('');
+  }
+
+  function gearSvg() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3.2v2.2M12 18.6v2.2M3.2 12h2.2M18.6 12h2.2M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"></path></svg>';
+  }
+
+  function trashSvg() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"></path></svg>';
+  }
+
+  function setupBits(source) {
+    if (!source) return [];
+    const bits = [];
+    if (source.incline_deg != null && source.incline_deg !== '') bits.push(`Sklon ${source.incline_deg}°`);
+    if (source.grip) bits.push(source.grip);
+    if (source.setup_note) bits.push(source.setup_note);
+    return bits;
+  }
+
+  function setupHtml(source) {
+    const bits = setupBits(source);
+    if (!bits.length) return '';
+    return `<div class="fk-setup">${bits.map((bit) => `<span>${esc(bit)}</span>`).join('')}</div>`;
   }
 
   function sinceIso() {
@@ -228,28 +266,34 @@
       ? new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()
       : Date.now() - new Date(session.started_at).getTime();
     const blocks = session.exercises.map((block) => {
-      const meta = data().exerciseById(block.exercise_id);
-      const name = meta ? meta.name : 'Cvik';
+      const name = data().blockLabel(block);
       const active = block.sets.find((set) => !set.completed);
-      const rows = block.sets.map((set) => {
+      const rows = block.sets.map((set, index) => {
         const pr = set.completed ? c.prAgainst(set, data().priorSets(block.exercise_id, set.id)) : null;
         const state = set.completed ? 'done' : (active && active.id === set.id ? 'active' : '');
         const prev = prevLabel(session, block.exercise_id, set.set_index);
         const rirOpen = ui.rirFor === set.id;
-        return `<div class="fk-set ${state}">
-          <span class="n">${set.set_index + 1}</span>
+        const open = openSwipeId === set.id;
+        return `${swipeWrap(set.id, 'set', open, `Smazat sérii ${index + 1}`, `<div class="fk-swipe-face fk-set ${state}">
+          <span class="n">${index + 1}</span>
           <span class="prev">${esc(prev)}${pr ? '<span class="pr"> · PR</span>' : ''}${set.set_type === 'warmup' ? ' · rozcvička' : ''}</span>
           <input data-set="${set.id}" data-field="kg" inputmode="decimal" autocomplete="off" aria-label="Kilogramy" value="${esc(field(set.weight_kg))}" />
           <input data-set="${set.id}" data-field="reps" inputmode="numeric" autocomplete="off" aria-label="Opakování" value="${esc(field(set.reps))}" />
           <button type="button" class="fk-rir" data-action="rir" data-set="${set.id}" aria-label="RIR">${set.rir == null ? '–' : set.rir}</button>
           <button type="button" class="fk-check${set.completed ? ' on' : ''}" data-action="check" data-set="${set.id}" aria-label="Odškrtnout sérii">${set.completed ? '✓' : ''}</button>
-        </div>${rirOpen ? `<div class="fk-rir-pick">${[0, 1, 2, 3, 4].map((n) => `<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="${n}" class="${set.rir === n ? 'on' : ''}">${n}</button>`).join('')}<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="">×</button></div>` : ''}`;
+        </div>`)}${rirOpen ? `<div class="fk-rir-pick">${[0, 1, 2, 3, 4].map((n) => `<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="${n}" class="${set.rir === n ? 'on' : ''}">${n}</button>`).join('')}<button type="button" data-action="rir-set" data-set="${set.id}" data-rir="">×</button></div>` : ''}`;
       }).join('');
       const prevNote = previousNoteText(session, block);
       return `<div class="fk-card" data-exercise-card="${block.id}">
         <div class="fk-ex-head">
-          <div class="fk-ex-name">${esc(name)}</div>
-          <button type="button" class="fk-link" data-go="fitko/cvik/${esc(block.exercise_id)}">Historie ›</button>
+          <div class="fk-ex-id">
+            <div class="fk-ex-name">${esc(name)}</div>
+            ${setupHtml(block)}
+          </div>
+          <div class="fk-ex-tools">
+            <button type="button" class="fk-gear" data-action="setup" data-block="${block.id}" aria-label="Nastavení cviku">${gearSvg()}</button>
+            <button type="button" class="fk-link" data-go="fitko/cvik/${esc(block.exercise_id)}">Historie ›</button>
+          </div>
         </div>
         <div class="fk-sethead"><span></span><span>Minule</span><span>kg</span><span>opak.</span><span>RIR</span><span></span></div>
         ${rows || '<p class="fk-note">Zatím žádná série.</p>'}
@@ -331,10 +375,10 @@
         h: 96,
         prIndex,
         labels: [api.formatDate(series[0].date), api.formatDate(series[series.length - 1].date)],
-        label: `e1RM ${meta ? meta.name : ''}`,
+        label: `e1RM ${data().exerciseLabel(meta)}`,
       })
       : '<p class="fk-note">Na tohle období ještě nejsou dvě měření.</p>';
-    const options = data().exercises.map((item) => `<option value="${item.id}"${item.id === id ? ' selected' : ''}>${esc(item.name)}</option>`).join('');
+    const options = data().exercises.filter((item) => progressChoice(item) || item.id === id).map((item) => `<option value="${item.id}"${item.id === id ? ' selected' : ''}>${esc(data().exerciseLabel(item))}</option>`).join('');
     const weekStart = c.weekStart(api.todayISO());
     const volume = c.muscleVolume(data().sessions, weekStart, c.addDays(weekStart, 6), Object.fromEntries(data().exercises.map((item) => [item.id, item])));
     const maxVol = Math.max(8, ...Object.values(volume), 1);
@@ -374,6 +418,11 @@
     </div>`;
   }
 
+  function progressChoice(item) {
+    if (!data().isHidden(item.id)) return true;
+    return data().sessions.some((session) => session.exercises.some((block) => block.exercise_id === item.id));
+  }
+
   function ensureExercise() {
     if (ui.exerciseId && data().exerciseById(ui.exerciseId)) return ui.exerciseId;
     const bench = data().exercises.find((item) => item.name === 'Bench press');
@@ -396,7 +445,7 @@
       const when = best.set.at ? calc().pragueDay(best.set.at) : '';
       rows.push({
         weight: best.weight_kg,
-        html: `<button type="button" class="fk-hit" data-go="fitko/cvik/${exercise.id}"><span>${esc(exercise.name)}</span><span><span class="fk-chip pr">${esc(calc().formatKg(best.weight_kg))} × ${best.reps}</span> <span class="fk-note">${when ? esc(api.formatDate(when)) : ''}</span></span></button>`,
+        html: `<button type="button" class="fk-hit" data-go="fitko/cvik/${exercise.id}"><span>${esc(data().exerciseLabel(exercise))}</span><span><span class="fk-chip pr">${esc(calc().formatKg(best.weight_kg))} × ${best.reps}</span> <span class="fk-note">${when ? esc(api.formatDate(when)) : ''}</span></span></button>`,
       });
     });
     rows.sort((a, b) => b.weight - a.weight);
@@ -571,7 +620,8 @@
       const right = text ? `<span class="fk-note">${esc(text)}</span>` : '';
       lines.push(`<div class="fk-hit"><span>${esc(api.formatDate(calc().pragueDay(session.started_at)))}</span>${right}</div>${note ? `<p class="fk-saved-note">${esc(note)}</p>` : ''}`);
     });
-    return `<div class="fk-stack">${chrome('fitko/progres')}<div class="fk-card"><div class="fk-title">${esc(meta ? meta.name : 'Cvik')}</div>${chart}${lines.join('') || '<p class="fk-note">Zatím bez sérií.</p>'}</div></div>`;
+    const profile = data().profileFor(id);
+    return `<div class="fk-stack">${chrome('fitko/progres')}<div class="fk-card"><div class="fk-title">${esc(data().exerciseLabel(meta))}</div>${setupHtml(profile)}${chart}${lines.join('') || '<p class="fk-note">Zatím bez sérií.</p>'}</div></div>`;
   }
 
   function sheetHtml(session) {
@@ -581,11 +631,12 @@
     if (ui.sheet === 'weight') return weightSheet();
     if (ui.sheet === 'measure') return measureSheet();
     if (ui.sheet === 'discard') return discardSheet();
+    if (ui.sheet === 'setup') return setupSheet();
     return '';
   }
 
   function discardSheet() {
-    return `<div class="fk-modal">
+    return `<div class="fk-confirm">
       <div class="fk-dialog" role="alertdialog" aria-modal="true" aria-labelledby="fk-discard-title" aria-describedby="fk-discard-copy">
         <div class="fk-title" id="fk-discard-title">Zahodit celý trénink?</div>
         <p class="fk-note" id="fk-discard-copy">Série, váhy i poznámky z tohohle tréninku zmizí. Vrátit to nepůjde.</p>
@@ -598,30 +649,91 @@
   }
 
   function exerciseSheet(session) {
-    return `<div class="fk-sheet"><div class="fk-row"><div class="fk-title">Přidat cvik</div><button type="button" class="fk-link" data-action="close-sheet">Zavřít</button></div>
-      <input class="fk-search" data-field="search" placeholder="Hledat bez diakritiky" value="${esc(ui.q)}" aria-label="Hledat cvik" />
-      <div id="fk-ex-list">${exerciseResults(session)}</div>
-      <button type="button" class="fk-btn-ghost" data-action="custom">+ Vlastní cvik</button></div>`;
+    return `<div class="fk-modal" role="dialog" aria-modal="true" aria-label="Přidat cvik">
+      <button type="button" class="fk-modal-back" data-action="close-sheet" aria-label="Zavřít"></button>
+      <div class="fk-sheet">
+        <div class="fk-row"><div class="fk-title">Přidat cvik</div><button type="button" class="fk-link" data-action="close-sheet">Zavřít</button></div>
+        <input class="fk-search" data-field="search" placeholder="Hledat bez diakritiky" value="${esc(ui.q)}" aria-label="Hledat cvik" />
+        <p class="fk-note">Doleva řádek odhalí Smazat. Cvik s historií se jen schová, staré tréninky zůstanou.</p>
+        <div id="fk-ex-list">${exerciseResults(session)}</div>
+        <button type="button" class="fk-btn-ghost" data-action="custom">+ Vlastní cvik</button>
+      </div>
+    </div>`;
   }
 
   function exerciseResults(session) {
     const q = calc().fold(ui.q);
     const recent = data().recentExerciseIds();
-    let list = data().exercises.slice();
+    let list = data().exercises.filter((item) => !data().isHidden(item.id));
     if (!q) {
       list.sort((a, b) => {
         const ia = recent.indexOf(a.id);
         const ib = recent.indexOf(b.id);
-        if (ia === -1 && ib === -1) return a.name.localeCompare(b.name, 'cs');
+        if (ia === -1 && ib === -1) return data().exerciseLabel(a).localeCompare(data().exerciseLabel(b), 'cs');
         if (ia === -1) return 1;
         if (ib === -1) return -1;
         return ia - ib;
       });
     } else {
-      list = list.filter((item) => calc().fold(item.name).includes(q));
+      list = list.filter((item) => {
+        const label = data().exerciseLabel(item);
+        return calc().fold(label).includes(q) || calc().fold(item.name).includes(q);
+      });
     }
     const sid = session ? session.id : (workoutSession() || {}).id || '';
-    return list.slice(0, 30).map((item) => `<button type="button" class="fk-hit" data-action="pick" data-session="${sid}" data-exercise="${item.id}"><span>${esc(item.name)}</span><span class="fk-note">${esc(root.FitkoCatalog.muscleLabel(item.muscle))}</span></button>`).join('') || '<p class="fk-note">Nic jsem nenašel.</p>';
+    const rows = list.slice(0, 30).map((item) => {
+      const open = openSwipeId === item.id;
+      const label = data().exerciseLabel(item);
+      return swipeWrap(item.id, 'exercise', open, `Smazat cvik ${label}`, `<button type="button" class="fk-swipe-face fk-hit" data-action="pick" data-session="${sid}" data-exercise="${item.id}"><span>${esc(label)}</span><span class="fk-note">${esc(root.FitkoCatalog.muscleLabel(item.muscle))}</span></button>`);
+    }).join('');
+    return rows || '<p class="fk-note">Nic jsem nenašel.</p>';
+  }
+
+  function workoutBlock(id) {
+    const session = workoutSession();
+    if (!session) return null;
+    return session.exercises.find((item) => item.id === id) || null;
+  }
+
+  function setupField(key, fallback) {
+    if (ui.draft && Object.prototype.hasOwnProperty.call(ui.draft, key)) return ui.draft[key];
+    return fallback;
+  }
+
+  function readSetupDraft() {
+    const name = document.getElementById('fk-setup-name');
+    if (!name) return;
+    ui.draft = {
+      name: name.value,
+      incline: document.getElementById('fk-setup-incline').value,
+      grip: document.getElementById('fk-setup-grip').value,
+      setup: document.getElementById('fk-setup-pos').value,
+    };
+  }
+
+  function setupSheet() {
+    const block = workoutBlock(ui.setupBlock);
+    if (!block) return '';
+    const name = setupField('name', data().blockLabel(block));
+    const incline = setupField('incline', block.incline_deg == null ? '' : String(block.incline_deg));
+    const grip = setupField('grip', block.grip || '');
+    const pos = setupField('setup', block.setup_note || '');
+    const choice = (key, title, text) => `<button type="button" class="fk-choice${ui.scope === key ? ' on' : ''}" data-action="scope" data-scope="${key}" aria-pressed="${ui.scope === key ? 'true' : 'false'}"><strong>${title}</strong><span>${text}</span></button>`;
+    return `<div class="fk-modal" role="dialog" aria-modal="true" aria-labelledby="fk-setup-title">
+      <button type="button" class="fk-modal-back" data-action="close-sheet" aria-label="Zavřít"></button>
+      <div class="fk-sheet">
+        <div class="fk-row"><div class="fk-title" id="fk-setup-title">Nastavení cviku</div><button type="button" class="fk-link" data-action="close-sheet">Zavřít</button></div>
+        <label class="fk-field"><span>Název cviku</span><input id="fk-setup-name" maxlength="120" autocomplete="off" value="${esc(name)}" /></label>
+        <label class="fk-field"><span>Sklon</span><span class="fk-inline"><input id="fk-setup-incline" inputmode="numeric" autocomplete="off" placeholder="30" value="${esc(incline)}" aria-label="Sklon ve stupních" /><em>°</em></span></label>
+        <label class="fk-field"><span>Úchop / adaptér</span><input id="fk-setup-grip" maxlength="40" autocomplete="off" placeholder="Široký úchop" value="${esc(grip)}" /></label>
+        <label class="fk-field"><span>Nastavení / pozice</span><input id="fk-setup-pos" maxlength="60" autocomplete="off" placeholder="Sedadlo 4" value="${esc(pos)}" /></label>
+        <div class="fk-label">Použít na</div>
+        ${choice('all', 'Všechny záznamy tohoto cviku', 'Minulé, dnešní i příští tréninky.')}
+        ${choice('forward', 'Jen odteď (tento a budoucí tréninky)', 'Starší tréninky zůstanou, jak jsou.')}
+        <button type="button" class="fk-btn" data-action="save-setup" data-block="${block.id}">Uložit</button>
+        <button type="button" class="fk-btn-ghost" data-action="close-sheet">Zrušit</button>
+      </div>
+    </div>`;
   }
 
   function customSheet() {
@@ -704,6 +816,7 @@
       if (cancel) cancel.focus({ preventScroll: true });
     }
     tick();
+    setScrollLock(ui.sheet === 'setup' || ui.sheet === 'exercise' || ui.sheet === 'discard');
     void hydratePhotos();
   }
 
@@ -757,7 +870,7 @@
 
   function startRest(meta, next) {
     const total = ((meta && meta.rest) || 90) * 1000;
-    ui.rest = { endsAt: Date.now() + total, total, label: meta ? meta.name : '', next: next || '', buzzed: false };
+    ui.rest = { endsAt: Date.now() + total, total, label: meta ? data().exerciseLabel(meta) : '', next: next || '', buzzed: false };
     try { sessionStorage.setItem('fitko-rest', JSON.stringify(ui.rest)); } catch (err) { /* ignore */ }
     if (navigator.vibrate) navigator.vibrate(12);
   }
@@ -830,7 +943,47 @@
       return;
     }
     if (action === 'remove-exercise') {
+      await flushUndo();
       await data().removeExercise(btn.dataset.block);
+      render();
+      return;
+    }
+    if (action === 'setup') {
+      await flushUndo();
+      ui.sheet = 'setup';
+      ui.setupBlock = btn.dataset.block;
+      ui.scope = 'forward';
+      ui.draft = null;
+      openSwipeId = null;
+      render();
+      return;
+    }
+    if (action === 'scope') {
+      readSetupDraft();
+      ui.scope = btn.dataset.scope === 'all' ? 'all' : 'forward';
+      render();
+      return;
+    }
+    if (action === 'save-setup') {
+      const block = workoutBlock(btn.dataset.block);
+      if (!block) return;
+      const scope = ui.scope === 'all' ? 'all' : 'forward';
+      const res = await data().applyExerciseSetup({
+        exerciseId: block.exercise_id,
+        blockId: block.id,
+        name: document.getElementById('fk-setup-name').value,
+        incline: document.getElementById('fk-setup-incline').value,
+        grip: document.getElementById('fk-setup-grip').value,
+        setup: document.getElementById('fk-setup-pos').value,
+        scope,
+      });
+      if (!res || res.error) {
+        api.toast(res && res.error ? res.error : 'Nastavení se nepodařilo uložit.');
+        return;
+      }
+      ui.sheet = null;
+      ui.draft = null;
+      api.toast(scope === 'all' ? 'Uloženo pro všechny záznamy.' : 'Uloženo odteď.');
       render();
       return;
     }
@@ -843,7 +996,7 @@
         const block = session.exercises.find((item) => item.sets.some((itemSet) => itemSet.id === set.id));
         const meta = block ? data().exerciseById(block.exercise_id) : null;
         const pr = block ? calc().prAgainst(data().findSet(set.id), data().priorSets(block.exercise_id, set.id)) : null;
-        if (pr) showPr(pr, meta ? meta.name : 'Cvik');
+        if (pr) showPr(pr, block ? data().blockLabel(block) : 'Cvik');
         if (!session.ended_at) startRest(meta);
       }
       render();
@@ -881,6 +1034,7 @@
       return;
     }
     if (action === 'finish-save') {
+      await flushUndo();
       const notes = document.getElementById('fk-notes');
       await data().finish(btn.dataset.session, { fatigue: ui.fatigue, notes: notes ? notes.value : '' });
       ui.sheet = null;
@@ -910,6 +1064,7 @@
     }
     if (action === 'discard') {
       if (!session || session.ended_at || ui.sheet !== 'discard') return;
+      await flushUndo();
       ui.sheet = null;
       ui.menu = false;
       await data().discard(session.id);
@@ -1046,10 +1201,344 @@
     }
   }
 
+  function swipeWrap(id, kind, open, label, face) {
+    return `<div class="fk-swipe${open ? ' is-open' : ''}" data-swipe="${esc(id)}" data-kind="${kind}">
+      <div class="fk-swipe-under">
+        <button type="button" class="fk-swipe-del" data-swipe-delete tabindex="${open ? '0' : '-1'}" aria-hidden="${open ? 'false' : 'true'}" aria-label="${esc(label)}">${trashSvg()}<span>Smazat</span></button>
+      </div>
+      ${face}
+    </div>`;
+  }
+
+  function cssAttr(value) {
+    const text = String(value);
+    if (window.CSS && typeof CSS.escape === 'function') return CSS.escape(text);
+    return text.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+  }
+
+  function motionOff() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function swipeOpenPx(el) {
+    const n = parseFloat(getComputedStyle(el).getPropertyValue('--fk-swipe'));
+    return Number.isFinite(n) && n > 0 ? n : 88;
+  }
+
+  function setDeleteExposed(el, exposed) {
+    const btn = el && el.querySelector('[data-swipe-delete]');
+    if (!btn) return;
+    btn.tabIndex = exposed ? 0 : -1;
+    btn.setAttribute('aria-hidden', exposed ? 'false' : 'true');
+  }
+
+  function shiftFace(el, x) {
+    const face = el.querySelector('.fk-swipe-face');
+    if (!face) return;
+    const slide = Math.min(0, x);
+    face.style.transform = `translate3d(${slide}px,0,0)`;
+    const back = -slide;
+    Array.from(face.children).forEach((node) => {
+      node.style.transform = back ? `translate3d(${back}px,0,0)` : '';
+    });
+  }
+
+  function clearShift(el) {
+    const face = el.querySelector('.fk-swipe-face');
+    if (!face) return;
+    face.style.transform = '';
+    Array.from(face.children).forEach((node) => { node.style.transform = ''; });
+  }
+
+  function restClosed(el) {
+    if (!el) return;
+    el.classList.remove('is-open', 'is-dragging');
+    setDeleteExposed(el, false);
+    if (openSwipeId === el.dataset.swipe) openSwipeId = null;
+    requestAnimationFrame(() => {
+      if (el.isConnected) clearShift(el);
+    });
+  }
+
+  function restOpen(el) {
+    if (!el) return;
+    closeOpenSwipes(el.dataset.swipe);
+    el.classList.remove('is-dragging');
+    el.classList.add('is-open');
+    setDeleteExposed(el, true);
+    openSwipeId = el.dataset.swipe;
+    requestAnimationFrame(() => {
+      if (el.isConnected) clearShift(el);
+    });
+  }
+
+  function closeOpenSwipes(exceptId) {
+    document.querySelectorAll('#fitko-root .fk-swipe.is-open').forEach((el) => {
+      if (exceptId && el.dataset.swipe === exceptId) return;
+      restClosed(el);
+    });
+  }
+
+  function setScrollLock(on) {
+    const scroller = document.getElementById('screens');
+    if (!scroller) return;
+    scroller.style.overflow = on ? 'hidden' : '';
+    scroller.style.zIndex = on ? '25' : '';
+  }
+
+  function endSwipePointer() {
+    window.removeEventListener('pointermove', onSwipeMove);
+    window.removeEventListener('pointerup', onSwipeUp);
+    window.removeEventListener('pointercancel', onSwipeUp);
+  }
+
+  function onSwipeDown(event) {
+    if (event.button != null && event.button !== 0) return;
+    const wrap = event.target.closest('#fitko-root .fk-swipe');
+    if (!wrap || wrap.classList.contains('is-collapsing')) return;
+    if (swipeDrag) onSwipeUp(null, true);
+    const openPx = swipeOpenPx(wrap);
+    const open = wrap.classList.contains('is-open');
+    swipeDrag = {
+      id: wrap.dataset.swipe,
+      kind: wrap.dataset.kind,
+      el: wrap,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origin: open ? -openPx : 0,
+      x: open ? -openPx : 0,
+      axis: null,
+      width: wrap.getBoundingClientRect().width || 1,
+      lastX: event.clientX,
+      lastT: performance.now(),
+      t0: performance.now(),
+      velocity: 0,
+    };
+    if (openSwipeId && openSwipeId !== wrap.dataset.swipe) closeOpenSwipes();
+    window.addEventListener('pointermove', onSwipeMove, { passive: false });
+    window.addEventListener('pointerup', onSwipeUp);
+    window.addEventListener('pointercancel', onSwipeUp);
+  }
+
+  function onSwipeMove(event) {
+    const drag = swipeDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.axis) {
+      if (Math.hypot(dx, dy) < SWIPE_AXIS) return;
+      drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (drag.axis === 'y') {
+        window.removeEventListener('pointermove', onSwipeMove);
+        return;
+      }
+      drag.el.classList.add('is-dragging');
+      setScrollLock(true);
+      const active = document.activeElement;
+      if (active && drag.el.contains(active) && active.blur) active.blur();
+      try { drag.el.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+    }
+    if (drag.axis !== 'x') return;
+    if (event.cancelable) event.preventDefault();
+    const now = performance.now();
+    const dt = now - drag.lastT;
+    if (dt >= 8 && dt < 64) {
+      const inst = (event.clientX - drag.lastX) / dt;
+      drag.velocity = drag.velocity * 0.4 + inst * 0.6;
+    } else if (dt >= 64) drag.velocity = 0;
+    drag.lastX = event.clientX;
+    drag.lastT = now;
+    let x = drag.origin + dx;
+    const limit = -drag.width;
+    if (x < limit) x = limit + (x - limit) * 0.15;
+    if (x > 0) x = x * 0.2;
+    drag.x = x;
+    shiftFace(drag.el, x);
+  }
+
+  function onSwipeUp(event, force) {
+    const drag = swipeDrag;
+    if (!drag) return;
+    if (!force && event && event.pointerId != null && event.pointerId !== drag.pointerId) return;
+    swipeDrag = null;
+    endSwipePointer();
+    setScrollLock(ui.sheet === 'setup' || ui.sheet === 'exercise' || ui.sheet === 'discard');
+    try { drag.el.releasePointerCapture(drag.pointerId); } catch (err) { /* ignore */ }
+    const moved = event ? Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) : 0;
+    if (drag.axis !== 'x' || !drag.el.isConnected) {
+      drag.el.classList.remove('is-dragging');
+      if (drag.axis || moved > SWIPE_AXIS) armSuppress(400);
+      return;
+    }
+    armSuppress(120);
+    const dist = Math.max(0, -drag.x);
+    const ratio = dist / Math.max(drag.width, 1);
+    const elapsed = performance.now() - drag.t0;
+    const flicked = elapsed < 360;
+    const flingLeft = flicked && drag.velocity < -SWIPE_FLING && dist > 48;
+    const flingRight = flicked && drag.velocity > SWIPE_FLING;
+    if (!flingRight && (ratio >= SWIPE_DELETE_RATIO || flingLeft)) {
+      beginRowDelete(drag.el);
+      return;
+    }
+    if (ratio >= SWIPE_OPEN_RATIO && !flingRight) restOpen(drag.el);
+    else restClosed(drag.el);
+  }
+
+  function armSuppress(ms) {
+    const until = performance.now() + ms;
+    suppressUntil = until;
+    setTimeout(() => {
+      if (suppressUntil === until) suppressUntil = 0;
+    }, ms + 30);
+  }
+
+  function onFitkoScroll() {
+    if (swipeDrag) return;
+    if (openSwipeId) closeOpenSwipes();
+  }
+
+  function onOutsideSwipe(event) {
+    if (!openSwipeId || swipeDrag) return;
+    if (event.target.closest('#fitko-root .fk-swipe.is-open')) return;
+    closeOpenSwipes();
+  }
+
+  function animateRowAway(el, done) {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      done();
+    };
+    if (!el || !el.isConnected || motionOff()) {
+      finish();
+      return;
+    }
+    const height = el.getBoundingClientRect().height;
+    el.classList.remove('is-dragging');
+    el.classList.add('is-collapsing');
+    el.style.height = height + 'px';
+    el.style.marginTop = '0px';
+    el.style.marginBottom = '0px';
+    void el.offsetHeight;
+    requestAnimationFrame(() => {
+      if (!el.isConnected) {
+        finish();
+        return;
+      }
+      el.style.height = '0px';
+      el.style.opacity = '0';
+    });
+    el.addEventListener('transitionend', (event) => {
+      if (event.target === el && event.propertyName === 'height') finish();
+    });
+    setTimeout(finish, 420);
+  }
+
+  function showUndo(run) {
+    if (api && api.showUndo) api.showUndo(run);
+    else if (api) api.toast('Smazáno.');
+  }
+
+  async function flushUndo() {
+    const slot = undoSlot;
+    if (!slot || slot.done) return;
+    slot.done = true;
+    clearTimeout(slot.timer);
+    undoSlot = null;
+    await slot.commit();
+  }
+
+  function queueUndo(slot) {
+    const prev = undoSlot;
+    if (prev && !prev.done) {
+      prev.done = true;
+      clearTimeout(prev.timer);
+      undoSlot = null;
+      void prev.commit();
+    }
+    undoSlot = slot;
+    slot.timer = setTimeout(() => {
+      if (slot.done || undoSlot !== slot) return;
+      slot.done = true;
+      undoSlot = null;
+      void slot.commit();
+    }, UNDO_MS);
+    showUndo(() => {
+      if (slot.done || undoSlot !== slot) return;
+      slot.done = true;
+      clearTimeout(slot.timer);
+      undoSlot = null;
+      slot.undo();
+      swipeEpoch += 1;
+      if (openSwipeId === slot.id) openSwipeId = null;
+      render();
+      api.toast('Vráceno.');
+    });
+  }
+
+  function beginRowDelete(el) {
+    if (!el) return;
+    if (el.dataset.kind === 'exercise') beginExerciseDelete(el.dataset.swipe, el);
+    else beginSetDelete(el.dataset.swipe, el);
+  }
+
+  function beginSetDelete(id, el) {
+    const found = el || document.querySelector(`#fitko-root .fk-swipe[data-swipe="${cssAttr(id)}"]`);
+    const taken = data().takeSet(id);
+    if (!taken) return;
+    const epoch = ++swipeEpoch;
+    if (openSwipeId === id) openSwipeId = null;
+    queueUndo({
+      id,
+      done: false,
+      timer: 0,
+      undo() { data().restoreSet(taken.blockId, taken.taken); },
+      commit() { return data().commitSetDelete(id, taken.blockId); },
+    });
+    animateRowAway(found, () => {
+      if (epoch !== swipeEpoch) return;
+      render();
+    });
+  }
+
+  function beginExerciseDelete(id, el) {
+    const found = el || document.querySelector(`#fitko-root .fk-swipe[data-swipe="${cssAttr(id)}"]`);
+    const staged = data().stageExerciseRemoval(id);
+    if (!staged) return;
+    const epoch = ++swipeEpoch;
+    if (openSwipeId === id) openSwipeId = null;
+    queueUndo({
+      id,
+      done: false,
+      timer: 0,
+      undo() { data().undoExerciseRemoval(staged); },
+      commit() { return data().commitExerciseRemoval(staged); },
+    });
+    animateRowAway(found, () => {
+      if (epoch !== swipeEpoch) return;
+      render();
+    });
+  }
+
   function bind() {
     const el = document.getElementById('fitko-root');
     el.addEventListener('click', (event) => {
-      if (event.target.classList && event.target.classList.contains('fk-modal')) {
+      if (performance.now() < suppressUntil) return;
+      const del = event.target.closest('[data-swipe-delete]');
+      if (del && el.contains(del)) {
+        const wrap = del.closest('.fk-swipe');
+        if (wrap) beginRowDelete(wrap);
+        return;
+      }
+      const openSwipe = event.target.closest('.fk-swipe.is-open');
+      if (openSwipe && el.contains(openSwipe)) {
+        restClosed(openSwipe);
+        return;
+      }
+      if (event.target.classList && event.target.classList.contains('fk-confirm')) {
         ui.sheet = null;
         ui.menu = false;
         render();
@@ -1071,6 +1560,10 @@
       if (!btn || !el.contains(btn)) return;
       void onAction(btn.dataset.action, btn);
     });
+    el.addEventListener('pointerdown', onSwipeDown);
+    document.getElementById('screens').addEventListener('scroll', onFitkoScroll, { passive: true });
+    document.addEventListener('pointerdown', onOutsideSwipe);
+    window.addEventListener('pagehide', () => { void flushUndo(); });
     el.addEventListener('input', onInput);
     el.addEventListener('change', (event) => { void onChange(event); });
     el.addEventListener('focusout', (event) => {

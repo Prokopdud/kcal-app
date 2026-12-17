@@ -9,6 +9,7 @@
     offline: false,
     pending: [],
     exercises: [],
+    profiles: {},
     sessions: [],
     sleep: [],
     measurements: [],
@@ -30,6 +31,24 @@
     if (!error) return false;
     const msg = `${error.code || ''} ${error.message || ''}`;
     return /PGRST205|42P01|does not exist|schema cache|Could not find the table/i.test(msg);
+  }
+
+  function missingColumn(error) {
+    if (!error) return false;
+    const msg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
+    return /42703|PGRST204|Could not find the '[^']+' column/i.test(msg);
+  }
+
+  function notePending(key) {
+    if (!state.pending.includes(key)) state.pending.push(key);
+  }
+
+  const SETUP_KEYS = ['display_name', 'incline_deg', 'grip', 'setup_note', 'hidden'];
+
+  function withoutSetup(row) {
+    const copy = Object.assign({}, row);
+    SETUP_KEYS.forEach((key) => { delete copy[key]; });
+    return copy;
   }
 
   function mapExercise(row) {
@@ -74,6 +93,10 @@
       position: row.position,
       superset_group: row.superset_group || null,
       notes: row.notes || '',
+      display_name: row.display_name || null,
+      incline_deg: row.incline_deg == null || row.incline_deg === '' ? null : Number(row.incline_deg),
+      grip: row.grip || null,
+      setup_note: row.setup_note || null,
       sets,
     };
   }
@@ -101,6 +124,47 @@
 
   function exerciseById(id) {
     return state.exercises.find((item) => item.id === id) || null;
+  }
+
+  function emptyProfile() {
+    return { display_name: null, incline_deg: null, grip: null, setup_note: null, hidden: false };
+  }
+
+  function profileFor(id) {
+    const row = state.profiles[id];
+    return row ? Object.assign({}, row) : null;
+  }
+
+  function isHidden(id) {
+    const row = state.profiles[id];
+    return !!(row && row.hidden);
+  }
+
+  function exerciseReferenced(exerciseId) {
+    return state.sessions.some((session) => session.exercises.some((block) => block.exercise_id === exerciseId));
+  }
+
+  function exerciseLabel(exerciseOrId) {
+    const exercise = typeof exerciseOrId === 'string' ? exerciseById(exerciseOrId) : exerciseOrId;
+    if (!exercise) return 'Cvik';
+    const profile = state.profiles[exercise.id];
+    if (profile && profile.display_name) return profile.display_name;
+    return exercise.name || 'Cvik';
+  }
+
+  function blockLabel(block) {
+    if (!block) return 'Cvik';
+    if (block.display_name) return block.display_name;
+    const meta = exerciseById(block.exercise_id);
+    return meta && meta.name ? meta.name : 'Cvik';
+  }
+
+  function applyProfileStamp(block) {
+    const profile = state.profiles[block.exercise_id];
+    block.display_name = profile && profile.display_name ? profile.display_name : null;
+    block.incline_deg = profile && profile.incline_deg != null ? profile.incline_deg : null;
+    block.grip = profile && profile.grip ? profile.grip : null;
+    block.setup_note = profile && profile.setup_note ? profile.setup_note : null;
   }
 
   function sessionById(id) {
@@ -199,7 +263,17 @@
       position: exercise.position,
       superset_group: exercise.superset_group,
       notes: notePayload(exercise.notes),
+      display_name: exercise.display_name || null,
+      incline_deg: exercise.incline_deg == null || exercise.incline_deg === '' ? null : Number(exercise.incline_deg),
+      grip: exercise.grip || null,
+      setup_note: exercise.setup_note || null,
     };
+  }
+
+  function foreignKey(error) {
+    if (!error) return false;
+    const msg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
+    return /23503|foreign key|violates foreign key/i.test(msg);
   }
 
   async function remote(op, table, row) {
@@ -210,12 +284,23 @@
       return { ok: true, queued: true };
     }
     const client = api.client;
-    const res = op === 'delete'
-      ? await client.from(table).delete().eq('id', row.id)
-      : await client.from(table).upsert(row);
+    const send = (payload) => (op === 'delete'
+      ? client.from(table).delete().eq('id', payload.id)
+      : client.from(table).upsert(payload));
+    let payload = row;
+    let res = await send(payload);
+    if (res.error && op !== 'delete' && missingColumn(res.error)) {
+      notePending('setup');
+      payload = withoutSetup(row);
+      res = await send(payload);
+    }
     if (res.error) {
-      if (missingTable(res.error)) return { ok: false, error: res.error };
-      await root.FitkoOffline.enqueue({ op, table, row });
+      if (missingTable(res.error) || missingColumn(res.error)) {
+        if (table === 'user_exercise_profiles' || missingColumn(res.error)) notePending('setup');
+        return { ok: false, error: res.error, missing: true };
+      }
+      if (op === 'delete' && foreignKey(res.error)) return { ok: false, error: res.error, foreignKey: true };
+      await root.FitkoOffline.enqueue({ op, table, row: payload });
       state.offline = true;
       return { ok: true, queued: true };
     }
@@ -226,6 +311,7 @@
     if (!api || api.preview) return;
     await root.FitkoOffline.saveSnapshot({
       exercises: state.exercises,
+      profiles: state.profiles,
       sessions: state.sessions,
       sleep: state.sleep,
       measurements: state.measurements,
@@ -274,8 +360,13 @@
       position,
       superset_group: null,
       notes: '',
+      display_name: null,
+      incline_deg: null,
+      grip: null,
+      setup_note: null,
       sets: [],
     };
+    applyProfileStamp(block);
     const sourceSets = copyFrom && copyFrom.sets.length ? copyFrom.sets : [null];
     sourceSets.forEach((seed, index) => {
       block.sets.push(blankSet(block, index, seed));
@@ -445,9 +536,186 @@
   async function removeSet(setId) {
     const found = findSet(setId);
     if (!found) return;
+    const blockId = found.exercise.id;
     found.exercise.sets = found.exercise.sets.filter((item) => item.id !== setId);
+    await commitSetDelete(setId, blockId);
+  }
+
+  function takeSet(setId) {
+    const found = findSet(setId);
+    if (!found) return null;
+    const taken = Object.assign({}, found.set);
+    found.exercise.sets = found.exercise.sets.filter((item) => item.id !== setId);
+    return { taken, blockId: found.exercise.id };
+  }
+
+  function restoreSet(blockId, taken) {
+    const found = findBlock(blockId);
+    if (!found || !taken) return false;
+    if (!found.exercise.sets.some((item) => item.id === taken.id)) {
+      found.exercise.sets.push(Object.assign({}, taken));
+    }
+    found.exercise.sets.sort((a, b) => a.set_index - b.set_index);
+    return true;
+  }
+
+  async function commitSetDelete(setId, blockId) {
     await remote('delete', 'workout_sets', { id: setId });
+    const found = findBlock(blockId);
+    if (found) {
+      found.exercise.sets.sort((a, b) => a.set_index - b.set_index);
+      for (let i = 0; i < found.exercise.sets.length; i += 1) {
+        if (found.exercise.sets[i].set_index !== i) {
+          found.exercise.sets[i].set_index = i;
+          await remote('upsert', 'workout_sets', setRow(found.exercise.sets[i]));
+        }
+      }
+    }
     await snapshot();
+  }
+
+  function readLimited(value, max, error) {
+    const text = String(value == null ? '' : value).replace(/[\r\n]+/g, ' ').trim();
+    if (text.length > max) return { error };
+    return { value: text || null };
+  }
+
+  function readIncline(value) {
+    const raw = String(value == null ? '' : value).trim().replace('°', '').trim();
+    if (!raw) return { value: null };
+    const n = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < -30 || n > 90) {
+      return { error: 'Sklon zadej v celých stupních od -30 do 90, nebo ho nech prázdný.' };
+    }
+    return { value: n };
+  }
+
+  async function writeProfile(exerciseId) {
+    const profile = state.profiles[exerciseId];
+    if (!profile || !api || api.preview) return { ok: true };
+    return remote('upsert', 'user_exercise_profiles', {
+      user_id: userId(),
+      exercise_id: exerciseId,
+      display_name: profile.display_name || null,
+      incline_deg: profile.incline_deg == null ? null : profile.incline_deg,
+      grip: profile.grip || null,
+      setup_note: profile.setup_note || null,
+      hidden: !!profile.hidden,
+    });
+  }
+
+  async function applyExerciseSetup(spec) {
+    const exercise = exerciseById(spec.exerciseId);
+    if (!exercise) return { error: 'Cvik už v knihovně není.' };
+    const name = String(spec.name == null ? '' : spec.name).replace(/[\r\n]+/g, ' ').trim();
+    if (!name) return { error: 'Napiš název cviku.' };
+    if (name.length > 120) return { error: 'Název je moc dlouhý.' };
+    const incline = readIncline(spec.incline);
+    if (incline.error) return incline;
+    const grip = readLimited(spec.grip, 40, 'Úchop je moc dlouhý.');
+    if (grip.error) return grip;
+    const setup = readLimited(spec.setup, 60, 'Nastavení je moc dlouhé.');
+    if (setup.error) return setup;
+    const scope = spec.scope === 'all' ? 'all' : 'forward';
+    const origin = spec.blockId ? findBlock(spec.blockId) : null;
+    if (scope === 'forward' && !origin) return { error: 'Tenhle trénink už tu není.' };
+    const displayName = name === exercise.name ? null : name;
+    const prev = state.profiles[exercise.id] || emptyProfile();
+    state.profiles[exercise.id] = {
+      display_name: displayName,
+      incline_deg: incline.value,
+      grip: grip.value,
+      setup_note: setup.value,
+      hidden: !!prev.hidden,
+    };
+    const targets = [];
+    state.sessions.forEach((session) => {
+      session.exercises.forEach((block) => {
+        if (block.exercise_id !== exercise.id) return;
+        if (scope === 'forward' && session.id !== origin.session.id) return;
+        block.display_name = displayName;
+        block.incline_deg = incline.value;
+        block.grip = grip.value;
+        block.setup_note = setup.value;
+        targets.push(block);
+      });
+    });
+    if (scope === 'all' && !exercise.builtin && (!api || api.preview)) {
+      exercise.name = name;
+      state.exercises.sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+    }
+    if (api && !api.preview) {
+      const saved = await writeProfile(exercise.id);
+      if (saved && saved.missing) notePending('setup');
+      if (scope === 'all' && !exercise.builtin) {
+        const renamed = await remote('upsert', 'exercises', {
+          id: exercise.id,
+          owner_id: userId(),
+          name,
+          primary_muscle: exercise.muscle || 'hrudnik',
+          secondary_muscles: exercise.secondary || [],
+          equipment: exercise.equipment || null,
+          is_bodyweight: !!exercise.bodyweight,
+          default_rest_s: exercise.rest || 90,
+        });
+        if (renamed.ok && !renamed.missing) {
+          exercise.name = name;
+          state.exercises.sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+        }
+      }
+      for (const block of targets) {
+        await flushExerciseNote(block.id);
+        await remote('upsert', 'workout_exercises', blockRow(block));
+      }
+    }
+    await snapshot();
+    return { ok: true, targets: targets.length };
+  }
+
+  function stageExerciseRemoval(exerciseId) {
+    const exercise = exerciseById(exerciseId);
+    if (!exercise) return null;
+    const copy = Object.assign({}, exercise);
+    const profileBefore = state.profiles[exerciseId] ? Object.assign({}, state.profiles[exerciseId]) : null;
+    if (exercise.builtin || exerciseReferenced(exerciseId)) {
+      state.profiles[exerciseId] = Object.assign(emptyProfile(), profileBefore || {}, { hidden: true });
+      return { mode: 'hide', exercise: copy, profileBefore };
+    }
+    const index = state.exercises.findIndex((item) => item.id === exerciseId);
+    state.exercises.splice(index, 1);
+    return { mode: 'delete', exercise: copy, index, profileBefore };
+  }
+
+  function undoExerciseRemoval(slot) {
+    if (!slot) return;
+    if (slot.mode === 'delete' && !exerciseById(slot.exercise.id)) {
+      const at = Math.max(0, Math.min(slot.index || 0, state.exercises.length));
+      state.exercises.splice(at, 0, slot.exercise);
+    }
+    if (slot.profileBefore) state.profiles[slot.exercise.id] = Object.assign({}, slot.profileBefore);
+    else delete state.profiles[slot.exercise.id];
+    state.exercises.sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+  }
+
+  async function commitExerciseRemoval(slot) {
+    if (!slot) return { ok: true };
+    if (slot.mode === 'hide') {
+      await writeProfile(slot.exercise.id);
+      await snapshot();
+      return { ok: true, mode: 'hide' };
+    }
+    const res = await remote('delete', 'exercises', { id: slot.exercise.id });
+    if (res.foreignKey) {
+      if (!exerciseById(slot.exercise.id)) state.exercises.push(slot.exercise);
+      state.profiles[slot.exercise.id] = Object.assign(emptyProfile(), slot.profileBefore || {}, { hidden: true });
+      state.exercises.sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+      await writeProfile(slot.exercise.id);
+      await snapshot();
+      return { ok: true, mode: 'hide' };
+    }
+    delete state.profiles[slot.exercise.id];
+    await snapshot();
+    return res.ok ? { ok: true, mode: 'delete' } : res;
   }
 
   async function rename(sessionId, title) {
@@ -611,6 +879,7 @@
 
   function applyBundle(bundle) {
     state.exercises = bundle.exercises || [];
+    state.profiles = bundle.profiles || {};
     state.sessions = (bundle.sessions || []).map(mapSession);
     sortSessions();
     state.sleep = bundle.sleep || [];
@@ -779,6 +1048,7 @@
       });
     }
     state.exercises = lib;
+    state.profiles = {};
     state.sessions = sessions.map(mapSession);
     sortSessions();
     state.sleep = sleep;
@@ -796,14 +1066,70 @@
     const queue = await root.FitkoOffline.listQueue();
     const done = [];
     for (const item of queue) {
-      const res = item.op === 'delete'
+      let res = item.op === 'delete'
         ? await api.client.from(item.table).delete().eq('id', item.row.id)
         : await api.client.from(item.table).upsert(item.row);
+      if (res.error && item.op !== 'delete' && missingColumn(res.error)) {
+        notePending('setup');
+        res = await api.client.from(item.table).upsert(withoutSetup(item.row));
+      }
+      if (res.error && item.table === 'user_exercise_profiles' && (missingTable(res.error) || missingColumn(res.error))) {
+        notePending('setup');
+        done.push(item.id);
+        continue;
+      }
       if (res.error) break;
       done.push(item.id);
     }
     await root.FitkoOffline.remove(done);
     if (done.length === queue.length) state.offline = false;
+  }
+
+  function mapProfile(row) {
+    return {
+      display_name: row.display_name || null,
+      incline_deg: row.incline_deg == null || row.incline_deg === '' ? null : Number(row.incline_deg),
+      grip: row.grip || null,
+      setup_note: row.setup_note || null,
+      hidden: !!row.hidden,
+    };
+  }
+
+  async function loadProfiles(client) {
+    state.profiles = {};
+    const res = await client.from('user_exercise_profiles').select('exercise_id, display_name, incline_deg, grip, setup_note, hidden');
+    if (res.error && (missingColumn(res.error) || missingTable(res.error))) {
+      notePending('setup');
+      return;
+    }
+    if (res.error) throw res.error;
+    (res.data || []).forEach((row) => {
+      state.profiles[row.exercise_id] = mapProfile(row);
+    });
+  }
+
+  async function loadSetupColumns(client) {
+    const ids = [];
+    state.sessions.forEach((session) => session.exercises.forEach((block) => ids.push(block.id)));
+    if (!ids.length) return;
+    const res = await client.from('workout_exercises').select('id, display_name, incline_deg, grip, setup_note').in('id', ids);
+    if (res.error && (missingColumn(res.error) || missingTable(res.error))) {
+      notePending('setup');
+      return;
+    }
+    if (res.error) throw res.error;
+    const byId = {};
+    (res.data || []).forEach((row) => { byId[row.id] = row; });
+    state.sessions.forEach((session) => {
+      session.exercises.forEach((block) => {
+        const row = byId[block.id];
+        if (!row) return;
+        block.display_name = row.display_name || null;
+        block.incline_deg = row.incline_deg == null ? null : Number(row.incline_deg);
+        block.grip = row.grip || null;
+        block.setup_note = row.setup_note || null;
+      });
+    });
   }
 
   async function loadLive() {
@@ -889,6 +1215,8 @@
     state.exercises = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
     state.sessions = sessionRows.map(mapSession);
     sortSessions();
+    await loadProfiles(client);
+    await loadSetupColumns(client);
     state.sleep = sleepRows.map((row) => ({
       day: row.day,
       sleep_hours: row.sleep_hours == null ? null : Number(row.sleep_hours),
@@ -947,6 +1275,10 @@
     load,
     flush,
     exerciseById,
+    exerciseLabel,
+    blockLabel,
+    profileFor,
+    isHidden,
     sessionById,
     findSet: (id) => {
       const found = findSet(id);
@@ -969,6 +1301,13 @@
     commitExerciseNote,
     patchSet,
     removeSet,
+    takeSet,
+    restoreSet,
+    commitSetDelete,
+    applyExerciseSetup,
+    stageExerciseRemoval,
+    undoExerciseRemoval,
+    commitExerciseRemoval,
     rename,
     finish,
     discard,
