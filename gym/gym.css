@@ -1,5 +1,12 @@
 #screen-fitko .fk-stack { display: flex; flex-direction: column; gap: 10px; }
-#screen-fitko .fk-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#screen-fitko .fk-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+#screen-fitko .fk-head-start { display: flex; align-items: center; gap: 10px; min-width: 0; justify-self: start; }
+#screen-fitko .fk-head > :last-child { justify-self: end; }
 #screen-fitko .fk-head .fk-chip,
 #screen-fitko .fk-date { flex: none; }
 #screen-fitko .fk-logo { font-weight: 800; letter-spacing: -0.03em; font-size: 20px; }
@@ -21,6 +28,31 @@
   color: var(--fk-muted);
   font-weight: 800;
 }
+#screen-fitko .fk-more {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+#screen-fitko .fk-more[aria-expanded="true"] {
+  color: var(--fk-ink);
+  background: var(--fk-surface-2);
+}
+#screen-fitko .fk-menu-row { display: flex; justify-content: flex-start; }
+#screen-fitko .fk-menu-item {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--fk-line);
+  background: var(--fk-surface);
+  color: #ff8a80;
+  font-size: 13px;
+  font-weight: 750;
+  text-align: left;
+}
+#screen-fitko[data-theme="light"] .fk-menu-item { color: #c62828; }
 
 #screen-fitko .fk-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #screen-fitko .fk-num { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
@@ -202,6 +234,60 @@
 #screen-fitko .fk-sheet {
   position: sticky; bottom: 0; background: var(--fk-surface);
   border: 1px solid var(--fk-line); border-radius: 18px; padding: 12px; display: grid; gap: 8px;
+}
+#screen-fitko .fk-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: rgba(0, 0, 0, .62);
+}
+.screens:has(#screen-fitko .fk-confirm) { z-index: 25; }
+#screen-fitko .fk-dialog {
+  width: min(100%, 340px);
+  background: var(--fk-surface);
+  border: 1px solid var(--fk-line);
+  border-radius: 20px;
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .45);
+}
+#screen-fitko .fk-dialog .fk-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+#screen-fitko .fk-dialog-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+#screen-fitko .fk-dialog-actions .fk-btn,
+#screen-fitko .fk-dialog-actions .fk-btn-ghost {
+  width: auto;
+  min-height: 44px;
+  padding: 10px 8px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+#screen-fitko .fk-dialog-actions .fk-btn-ghost {
+  border: 1px solid var(--fk-line);
+  border-radius: 14px;
+  color: var(--fk-ink);
+  background: transparent;
+}
+#screen-fitko .fk-btn-danger {
+  background: #d32f2f;
+  color: #fff;
+}
+#screen-fitko[data-theme="light"] .fk-btn-danger { background: #c62828; }
+@media (prefers-color-scheme: light) {
+  #screen-fitko[data-theme="system"] .fk-menu-item { color: #c62828; }
+  #screen-fitko[data-theme="system"] .fk-btn-danger { background: #c62828; }
 }
 #screen-fitko .fk-search { margin-bottom: 4px; }
 #screen-fitko .fk-scale { display: flex; flex-wrap: wrap; gap: 6px; }
