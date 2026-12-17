@@ -16,6 +16,7 @@
     fatigue: 6,
     pr: null,
     rest: null,
+    menu: false,
   };
   let route = 'fitko';
   let booted = false;
@@ -54,12 +55,24 @@
     if (screen) screen.dataset.theme = ui.theme || 'dark';
   }
 
-  function chrome(back) {
+  function chrome(back, opts) {
     const date = api.formatDate ? api.formatDate(api.todayISO()) : api.todayISO();
-    const left = back
+    const backBtn = back
       ? `<button type="button" class="fk-back" data-go="${esc(back)}">‹ Zpět</button>`
       : '<div class="fk-logo">Fitko<i>.</i></div>';
-    return `<div class="fk-head">${left}<span class="fk-date">${esc(date)}</span><button type="button" class="fk-chip" data-action="theme">${themeLabel()}</button></div>`;
+    const more = opts && opts.more ? moreButton() : '';
+    const row = opts && opts.more && ui.menu ? moreRow() : '';
+    return `<div class="fk-head"><div class="fk-head-start">${backBtn}${more}</div><span class="fk-date">${esc(date)}</span><button type="button" class="fk-chip" data-action="theme">${themeLabel()}</button></div>${row}`;
+  }
+
+  function moreButton() {
+    const open = ui.menu ? 'true' : 'false';
+    const controls = ui.menu ? ' aria-controls="fk-discard-menu"' : '';
+    return `<button type="button" class="fk-icon fk-more" data-action="menu" aria-label="Další akce" aria-haspopup="menu" aria-expanded="${open}"${controls}>⋯</button>`;
+  }
+
+  function moreRow() {
+    return `<div class="fk-menu-row" id="fk-discard-menu" role="menu"><button type="button" class="fk-menu-item" role="menuitem" data-action="discard-ask">Zahodit trénink</button></div>`;
   }
 
   function ring(value, label, sub, color, size, hook) {
@@ -252,7 +265,7 @@
     const rest = ui.rest && !session.ended_at ? renderRest() : '';
     const pr = ui.pr ? `<div class="fk-pr-banner"><span aria-hidden="true">🏆</span><div><strong>Nový rekord!</strong><div class="fk-note">${esc(ui.pr.text)}</div></div></div><div class="fk-confetti" aria-hidden="true">${confetti()}</div>` : '';
     return `<div class="fk-stack" data-session="${session.id}">
-      ${chrome('fitko')}
+      ${chrome('fitko', session.ended_at ? null : { more: true })}
       <div class="fk-work-top">
         <div style="flex:1">
           <input data-field="title" data-session="${session.id}" aria-label="Název tréninku" value="${esc(session.title)}" />
@@ -262,7 +275,6 @@
       </div>
       ${rest}${pr}${blocks}
       <button type="button" class="fk-btn" data-action="add-exercise">Přidat cvik</button>
-      ${session.ended_at ? '' : '<button type="button" class="fk-btn-ghost" data-action="discard">Zahodit trénink</button>'}
       ${sheetHtml(session)}
     </div>`;
   }
@@ -568,7 +580,21 @@
     if (ui.sheet === 'finish') return finishSheet(session);
     if (ui.sheet === 'weight') return weightSheet();
     if (ui.sheet === 'measure') return measureSheet();
+    if (ui.sheet === 'discard') return discardSheet();
     return '';
+  }
+
+  function discardSheet() {
+    return `<div class="fk-modal">
+      <div class="fk-dialog" role="alertdialog" aria-modal="true" aria-labelledby="fk-discard-title" aria-describedby="fk-discard-copy">
+        <div class="fk-title" id="fk-discard-title">Zahodit celý trénink?</div>
+        <p class="fk-note" id="fk-discard-copy">Série, váhy i poznámky z tohohle tréninku zmizí. Vrátit to nepůjde.</p>
+        <div class="fk-dialog-actions">
+          <button type="button" class="fk-btn-ghost" data-action="discard-cancel">Zrušit</button>
+          <button type="button" class="fk-btn fk-btn-danger" data-action="discard">Zahodit trénink</button>
+        </div>
+      </div>
+    </div>`;
   }
 
   function exerciseSheet(session) {
@@ -673,6 +699,9 @@
         const end = focus.end == null ? start : focus.end;
         try { next.setSelectionRange(start, end); } catch (err) { /* ignore */ }
       }
+    } else if (ui.sheet === 'discard') {
+      const cancel = el.querySelector('[data-action="discard-cancel"]');
+      if (cancel) cancel.focus({ preventScroll: true });
     }
     tick();
     void hydratePhotos();
@@ -862,12 +891,33 @@
       paintToday();
       return;
     }
+    if (action === 'menu') {
+      ui.menu = !ui.menu;
+      render();
+      return;
+    }
+    if (action === 'discard-ask') {
+      if (!session || session.ended_at) return;
+      ui.menu = false;
+      ui.sheet = 'discard';
+      render();
+      return;
+    }
+    if (action === 'discard-cancel') {
+      ui.sheet = null;
+      render();
+      return;
+    }
     if (action === 'discard') {
-      if (!session) return;
-      if (!root.confirm('Zahodit tenhle trénink?')) return;
+      if (!session || session.ended_at || ui.sheet !== 'discard') return;
+      ui.sheet = null;
+      ui.menu = false;
       await data().discard(session.id);
       ui.rest = null;
+      try { sessionStorage.removeItem('fitko-rest'); } catch (err) { /* ignore */ }
+      api.toast('Trénink zahozený.');
       api.navigate('fitko');
+      paintToday();
       return;
     }
     if (action === 'rest-add' && ui.rest) {
@@ -999,6 +1049,19 @@
   function bind() {
     const el = document.getElementById('fitko-root');
     el.addEventListener('click', (event) => {
+      if (event.target.classList && event.target.classList.contains('fk-modal')) {
+        ui.sheet = null;
+        ui.menu = false;
+        render();
+        return;
+      }
+      if (ui.menu && !event.target.closest('.fk-more, .fk-menu-row')) {
+        ui.menu = false;
+        if (!event.target.closest('[data-action], [data-go]')) {
+          render();
+          return;
+        }
+      }
       const go = event.target.closest('[data-go]');
       if (go && el.contains(go)) {
         api.navigate(go.dataset.go);
@@ -1060,12 +1123,14 @@
   function open(name) {
     route = name || 'fitko';
     ui.sheet = null;
+    ui.menu = false;
     render();
   }
 
   function closeSheet() {
-    if (!ui.sheet) return false;
+    if (!ui.sheet && !ui.menu) return false;
     ui.sheet = null;
+    ui.menu = false;
     render();
     return true;
   }
