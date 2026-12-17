@@ -173,6 +173,23 @@
     };
   }
 
+  const NOTE_MAX = 500;
+
+  function noteKey(id) {
+    return `note:${id}`;
+  }
+
+  function notePayload(text) {
+    const trimmed = String(text == null ? '' : text).replace(/[\r\n]+/g, ' ').trim().slice(0, NOTE_MAX);
+    return trimmed || null;
+  }
+
+  function clearNoteTimer(blockId) {
+    const key = noteKey(blockId);
+    clearTimeout(saveTimers.get(key));
+    saveTimers.delete(key);
+  }
+
   function blockRow(exercise) {
     return {
       id: exercise.id,
@@ -181,7 +198,7 @@
       exercise_id: exercise.exercise_id,
       position: exercise.position,
       superset_group: exercise.superset_group,
-      notes: exercise.notes || null,
+      notes: notePayload(exercise.notes),
     };
   }
 
@@ -354,6 +371,7 @@
   async function removeExercise(blockId) {
     const found = findBlock(blockId);
     if (!found) return;
+    clearNoteTimer(blockId);
     found.session.exercises = found.session.exercises.filter((item) => item.id !== blockId);
     await remote('delete', 'workout_exercises', { id: blockId });
     await snapshot();
@@ -378,6 +396,40 @@
     saveTimers.set(set.id, setTimeout(() => {
       void remote('upsert', 'workout_sets', setRow(set)).then(() => snapshot());
     }, 350));
+  }
+
+  function setExerciseNote(blockId, raw) {
+    const found = findBlock(blockId);
+    if (!found) return;
+    found.exercise.notes = String(raw == null ? '' : raw).replace(/[\r\n]+/g, ' ').slice(0, NOTE_MAX);
+    const key = noteKey(blockId);
+    clearTimeout(saveTimers.get(key));
+    saveTimers.set(key, setTimeout(() => {
+      saveTimers.delete(key);
+      const current = findBlock(blockId);
+      if (!current) return;
+      void remote('upsert', 'workout_exercises', blockRow(current.exercise)).then(() => snapshot());
+    }, 350));
+  }
+
+  function commitExerciseNote(blockId) {
+    const found = findBlock(blockId);
+    if (!found) return '';
+    clearNoteTimer(blockId);
+    const saved = notePayload(found.exercise.notes) || '';
+    found.exercise.notes = saved;
+    void remote('upsert', 'workout_exercises', blockRow(found.exercise)).then(() => snapshot());
+    return saved;
+  }
+
+  async function flushExerciseNote(blockId) {
+    const key = noteKey(blockId);
+    if (!saveTimers.has(key)) return;
+    clearNoteTimer(blockId);
+    const found = findBlock(blockId);
+    if (!found) return;
+    found.exercise.notes = notePayload(found.exercise.notes) || '';
+    await remote('upsert', 'workout_exercises', blockRow(found.exercise));
   }
 
   async function patchSet(setId, patch) {
@@ -416,6 +468,7 @@
     session.notes = extra && extra.notes ? String(extra.notes).slice(0, 2000) : session.notes;
     await remote('upsert', 'workout_sessions', sessionRow(session));
     for (const block of session.exercises) {
+      await flushExerciseNote(block.id);
       for (const set of block.sets) await remote('upsert', 'workout_sets', setRow(set));
     }
     sortSessions();
@@ -424,6 +477,8 @@
   }
 
   async function discard(sessionId) {
+    const session = sessionById(sessionId);
+    if (session) session.exercises.forEach((block) => clearNoteTimer(block.id));
     state.sessions = state.sessions.filter((item) => item.id !== sessionId);
     await remote('delete', 'workout_sessions', { id: sessionId });
     await snapshot();
@@ -910,6 +965,8 @@
     removeExercise,
     addSet,
     touchSet,
+    setExerciseNote,
+    commitExerciseNote,
     patchSet,
     removeSet,
     rename,

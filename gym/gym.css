@@ -159,6 +159,30 @@
 
 #screen-fitko .fk-ex-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 #screen-fitko .fk-ex-name { font-weight: 750; font-size: 14px; }
+#screen-fitko .fk-ex-note {
+  min-height: 36px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+#screen-fitko .fk-prev-note + .fk-ex-note { margin-top: 4px; }
+#screen-fitko .fk-ex-note + .fk-row { margin-top: 4px; }
+#screen-fitko .fk-ex-note::placeholder { color: var(--fk-muted); font-weight: 500; }
+#screen-fitko .fk-ex-note:focus { border-color: var(--fk-accent); outline: none; }
+#screen-fitko .fk-prev-note,
+#screen-fitko .fk-saved-note {
+  margin: 6px 0 0;
+  color: var(--fk-muted);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#screen-fitko .fk-saved-note { margin: 0 0 4px; }
 #screen-fitko .fk-link { color: var(--fk-accent); font-weight: 750; font-size: 12px; background: none; min-height: 32px; }
 #screen-fitko .fk-muted-link { color: var(--fk-muted); font-size: 12px; background: none; }
 
