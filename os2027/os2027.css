@@ -790,3 +790,85 @@
   overflow-x: auto;
   color: var(--os-text);
 }
+
+/* Habit Tracker management & Paused habits */
+.os-habit-stat {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--os-accent-soft);
+  color: var(--os-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.os-paused-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--os-border);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* Daily Review 1-10 tactile scale */
+.os-scale-row {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.os-scale-btn {
+  min-height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--os-border);
+  background: var(--os-card-elev);
+  color: var(--os-muted);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, background 0.18s ease, color 0.18s ease;
+}
+.os-scale-btn:active { transform: scale(0.92); }
+.os-scale-btn.active {
+  background: linear-gradient(135deg, var(--os-accent), var(--os-accent-2));
+  color: var(--os-accent-text);
+  border-color: transparent;
+  box-shadow: 0 3px 10px rgba(255, 138, 43, 0.35);
+}
+
+.os-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 11px;
+}
+
+.os-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--os-muted);
+}
+
+.os-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.os-corr-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 1fr 1fr 1.4fr;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11.5px;
+}

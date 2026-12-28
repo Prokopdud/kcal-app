@@ -42,7 +42,7 @@
       theme: 'aurora', // aurora (Sklo nad horami) | mission (Mission Control) | paper | ocean
       layout: 'bento', // bento | classic | compact
       heroView: 'path3d', // path3d | radar | strom | sisyfos
-      blockOrder: ['dnesHero', 'visual', 'goals', 'widgets', 'matrix', 'now'],
+      blockOrder: ['dnesHero', 'visual', 'goals', 'widgets', 'matrix', 'review', 'now'],
       hiddenBlocks: [],
       xp: 65,
       energy: 65,
@@ -76,14 +76,23 @@
         { id: 'g5', title: 'Přijímačky na medicínu 2027', current: 42, target: 100, unit: '%', step: 5 },
       ],
 
-      // Weekly Habit Matrix (Po-Ne)
+      // Weekly Habit Matrix (Po-Ne) s podporou pozastaveni (paused)
       habits: [
-        { id: 'h-anki', title: 'Anki anatomie', xp: 20, days: [1, 1, 1, 1, 1, 0, 1] },
-        { id: 'h-fitko', title: 'Pohyb / běh / fitko', xp: 20, days: [1, 0, 1, 0, 1, 1, 0] },
-        { id: 'h-kcal', title: 'Zápis kalorií', xp: 15, days: [1, 1, 1, 0, 1, 1, 1] },
-        { id: 'h-read', title: 'Čtení / kreativita', xp: 15, days: [0, 1, 0, 1, 1, 0, 1] },
-        { id: 'h-sleep', title: 'Spánek 7,5+ h', xp: 15, days: [1, 0, 1, 1, 0, 1, 1] },
+        { id: 'h-anki', title: 'Anki anatomie', xp: 20, paused: false, days: [1, 1, 1, 1, 1, 0, 1] },
+        { id: 'h-fitko', title: 'Pohyb / běh / fitko', xp: 20, paused: false, days: [1, 0, 1, 0, 1, 1, 0] },
+        { id: 'h-kcal', title: 'Zápis kalorií', xp: 15, paused: false, days: [1, 1, 1, 0, 1, 1, 1] },
+        { id: 'h-read', title: 'Čtení / kreativita', xp: 15, paused: false, days: [0, 1, 0, 1, 1, 0, 1] },
+        { id: 'h-sleep', title: 'Spánek 7,5+ h', xp: 15, paused: false, days: [1, 0, 1, 1, 0, 1, 1] },
       ],
+
+      // Denni review podle Obsidian sablony (01 Atlas/Sablony/Denni review.md)
+      reviewRange: 14,
+      reviewDate: new Date().toISOString().slice(0, 10),
+      dailyReviews: {
+        '2026-12-18': { datum: '2026-12-18', spanek: 9, trenink: 0, trava: 0, nalada: 4, energie: 5, stres: 4, kroky: 3500, kcal: 2600, anki: true, ankiCards: 65, poznamka: '' },
+        '2026-12-20': { datum: '2026-12-20', spanek: 8.5, trenink: 1, trava: 1, nalada: 7, energie: 7, stres: 4, kroky: 6000, kcal: 3200, anki: true, ankiCards: 80, poznamka: '' },
+        '2026-12-26': { datum: '2026-12-26', spanek: 10, trenink: 0, trava: 0, nalada: 6, energie: 5, stres: 3, kroky: 4800, kcal: 2700, anki: true, ankiCards: 73, poznamka: 'Anki Anatomie: +27 nových karet (21 áčkových), celkem 73 opakování.' },
+      },
 
       // 6 life areas -> perfect hexagon for TĚLO & MYSL Radar + Growth Tree + Multi-Sisyphus
       areas: [
@@ -196,8 +205,9 @@
     const top3Done = (st.top3 || []).filter((t) => t.done).length;
     const top3Total = Math.max(1, (st.top3 || []).length);
     const todayIdx = (new Date().getDay() + 6) % 7; // 0 = Po .. 6 = Ne
-    const habDone = (st.habits || []).filter((h) => h.days && h.days[todayIdx]).length;
-    const habTotal = Math.max(1, (st.habits || []).length);
+    const activeHabits = (st.habits || []).filter((h) => !h.paused);
+    const habDone = activeHabits.filter((h) => h.days && h.days[todayIdx]).length;
+    const habTotal = Math.max(1, activeHabits.length);
     const waterRatio = Math.min(1, (st.water || 0) / Math.max(1, st.waterGoal || 8));
     const readRatio = Math.min(1, (st.readingMin || 0) / Math.max(1, st.readingGoal || 30));
     const weighted = (top3Done / top3Total) * 0.42 + (habDone / habTotal) * 0.30 + waterRatio * 0.14 + readRatio * 0.14;
@@ -299,6 +309,21 @@
     return updated;
   }
 
+  function saveDailyReview(dateIso, entry) {
+    state.dailyReviews = state.dailyReviews || {};
+    const clean = Object.assign({ datum: dateIso }, entry);
+    state.dailyReviews[dateIso] = clean;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (dateIso === todayIso && clean.spanek != null && Number.isFinite(Number(clean.spanek))) {
+      state.sleepHours = Number(clean.spanek);
+      if (Array.isArray(state.sleepHistory) && state.sleepHistory.length) {
+        state.sleepHistory[state.sleepHistory.length - 1] = state.sleepHours;
+      }
+    }
+    save();
+    return clean;
+  }
+
   function resetToDefault() {
     state = createDefaultState();
     save();
@@ -317,6 +342,7 @@
     loadCloud,
     buildTreeObsidianMarkdown,
     importTreeMarkdown,
+    saveDailyReview,
     resetToDefault,
   };
 })(window);

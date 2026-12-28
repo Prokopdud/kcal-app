@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseIcs, parseVideoUrl, toObsidianMarkdown } = require('./os2027-ics.js');
+const { parseIcs, parseVideoUrl, toObsidianMarkdown, buildDailyReviewMarkdown } = require('./os2027-ics.js');
 
 test('parseIcs parsuje udalosti z Apple i Google Kalendare', () => {
   const sample = [
@@ -56,5 +56,39 @@ test('toObsidianMarkdown generuje cisty YAML frontmatter bez dlouhych pomlcek', 
   });
   assert.ok(md.startsWith('---\nzdroj: prokop-os-2027'));
   assert.ok(md.includes('stitky: [anatomie, inbox]'));
+  assert.ok(!md.includes('\u2014'));
+});
+
+test('buildDailyReviewMarkdown generuje presny Obsidian YAML bez dlouhych pomlcek', () => {
+  const md = buildDailyReviewMarkdown({
+    datum: '2026-12-29',
+    spanek: 8.5,
+    trenink: 1,
+    trava: 0,
+    nalada: 8,
+    energie: 7,
+    stres: 3,
+    kroky: 10200,
+    kcal: 3150,
+    anki: true,
+    ankiCards: 90,
+    poznamka: 'Skvělý den, zvládnuta anatomie.',
+  });
+  assert.ok(md.includes('typ: denni-review'));
+  assert.ok(md.includes('datum: 2026-12-29'));
+  assert.ok(md.includes('title: 📊 Denní review'));
+  assert.ok(md.includes('date: 2026-12-29'));
+  assert.ok(md.includes('allDay: true'));
+  assert.ok(md.includes('type: single'));
+  assert.ok(md.includes('spanek: 8,5'));
+  assert.ok(md.includes('trenink: 1'));
+  assert.ok(md.includes('trava: 0'));
+  assert.ok(md.includes('nalada: 8'));
+  assert.ok(md.includes('energie: 7'));
+  assert.ok(md.includes('stres: 3'));
+  assert.ok(md.includes('kroky: 10200'));
+  assert.ok(md.includes('kcal: 3150'));
+  assert.ok(md.includes('anki: true (90 karet)'));
+  assert.ok(md.includes('## Poznámka ke dni'));
   assert.ok(!md.includes('\u2014'));
 });

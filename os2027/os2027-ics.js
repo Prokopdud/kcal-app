@@ -140,7 +140,41 @@
     return lines.join('\n');
   }
 
-  const api = { parseIcs, parseVideoUrl, toObsidianMarkdown };
+
+  function buildDailyReviewMarkdown(entry) {
+    const e = entry || {};
+    const date = String(e.datum || e.date || new Date().toISOString().slice(0, 10));
+    const spanekVal = e.spanek == null || e.spanek === '' ? '' : String(e.spanek).replace('.', ',');
+    const ankiLine = typeof e.anki === 'boolean'
+      ? (e.anki ? (e.ankiCards ? 'true (' + Number(e.ankiCards) + ' karet)' : 'true') : 'false')
+      : String(e.anki || 'false');
+    const lines = [
+      '---',
+      'typ: denni-review',
+      'datum: ' + date,
+      'title: 📊 Denní review',
+      'date: ' + date,
+      'allDay: true',
+      'type: single',
+      'spanek: ' + spanekVal,
+      'trenink: ' + (e.trenink ? 1 : 0),
+      'trava: ' + (e.trava ? 1 : 0),
+      'nalada: ' + (e.nalada == null ? '' : Number(e.nalada)),
+      'energie: ' + (e.energie == null ? '' : Number(e.energie)),
+      'stres: ' + (e.stres == null ? '' : Number(e.stres)),
+      'kroky: ' + (e.kroky == null || e.kroky === '' ? '' : Number(e.kroky)),
+      'kcal: ' + (e.kcal == null || e.kcal === '' ? '' : Number(e.kcal)),
+      'anki: ' + ankiLine,
+      '---',
+      '',
+      '## Poznámka ke dni',
+      String(e.poznamka || '').trim(),
+      '',
+    ];
+    return lines.join('\n').replace(/\u2014/g, '-');
+  }
+
+  const api = { parseIcs, parseVideoUrl, toObsidianMarkdown, buildDailyReviewMarkdown };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   }
