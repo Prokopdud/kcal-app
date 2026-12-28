@@ -317,3 +317,17 @@
   #screen-fitko .fk-swipe-face > * { transition: none; }
   #screen-fitko .fk-swipe.is-collapsing { transition: none; }
 }
+
+/* os2027-ios-zoom-fix: prevence iOS Safari zoomu a plynule ovladani ve Fitku */
+#screen-fitko {
+  overscroll-behavior: none;
+}
+#screen-fitko input,
+#screen-fitko select,
+#screen-fitko textarea {
+  font-size: max(16px, 1rem);
+  touch-action: manipulation;
+}
+#screen-fitko button {
+  touch-action: manipulation;
+}

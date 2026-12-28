@@ -835,7 +835,8 @@
     clearTimeout(prTimer);
     prTimer = setTimeout(() => {
       ui.pr = null;
-      render();
+      const prEl = document.querySelector('#screen-fitko .fk-pr');
+      if (prEl) prEl.remove();
     }, 3000);
   }
 
