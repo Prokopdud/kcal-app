@@ -4,7 +4,7 @@
   const UI_KEY = 'kcal-app-ui-v1';
   const ACT_KEY = 'kcal-app-activities-v1';
   const AMOUNT_KEY = 'kcal-app-amount-v1';
-  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko'];
+  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko', 'os2027'];
   const WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
   const SALT_GOAL = 5;
   const SUGAR_GOAL = 50;
@@ -811,7 +811,7 @@
     return allKnownFoods().filter((food) => {
       if (!matchesCategory(food, category)) return false;
       if (!term) return category !== 'all';
-      return fold(`${food.name} ${food.brand || ''} ${food.category || ''}`).includes(term);
+      const hay = fold(`${food.name} ${food.brand || ''} ${food.category || ''}`); const words = term.split(/\s+/).filter(Boolean); return words.every((w) => hay.includes(w));
     });
   }
 
@@ -822,7 +822,7 @@
     const cat = CATEGORIES.find((item) => item.id === category);
     const from = page * PAGE;
     let req = supabase.from('foods').select(foodSelect());
-    if (term) req = req.ilike('name_search', `%${term}%`);
+    if (term) { const words = term.split(/\s+/).filter(Boolean); for (const w of words) req = req.ilike('name_search', `%${w}%`); }
     else if (cat && cat.terms.length) req = req.or(cat.terms.slice(0, 4).map((item) => `name_search.ilike.%${item}%`).join(','));
     else return local.slice(0, PAGE);
     let res = await req.range(from, from + PAGE - 1);
@@ -1128,7 +1128,8 @@
     const raw = decodeURIComponent((location.hash || '').replace(/^#/, ''));
     if (!raw || raw.includes('=') || raw.includes('&')) return 'prehled';
     if (raw === 'dnes' || raw === 'pridat') return 'prehled';
-    if (raw === 'fitko' || raw.startsWith('fitko/')) return raw;
+    if (raw === 'os2027' || raw.startsWith('os2027/')) return raw;
+    if (raw === 'fitko' || raw.startsWith('fitko/')) return 'prehled';
     return APP_ROUTES.includes(raw) ? raw : 'prehled';
   }
 
@@ -1142,6 +1143,7 @@
   function navKey(name) {
     if (name === 'zasoby' || name === 'mikro' || name === 'nastaveni') return 'vice';
     if (String(name).startsWith('fitko')) return 'fitko';
+    if (String(name).startsWith('os2027')) return 'os2027';
     return name;
   }
 
@@ -1549,21 +1551,28 @@
   function navigate(name) {
     if (name === 'dnes' || name === 'pridat') name = 'prehled';
     const fitko = String(name).startsWith('fitko');
-    if (!fitko && !APP_ROUTES.includes(name)) name = 'prehled';
+    const os2027 = String(name).startsWith('os2027');
+    if (!fitko && !os2027 && !APP_ROUTES.includes(name)) name = 'prehled';
     openMenu = null;
     openSwipeId = null;
     const hash = '#' + name;
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
+    const phoneEl = document.querySelector('.phone');
+    if (phoneEl) phoneEl.classList.toggle('os2027-wide', os2027);
     document.querySelectorAll('.screen').forEach((screen) => {
-      screen.classList.toggle('active', screen.id === 'screen-' + (fitko ? 'fitko' : name));
+      screen.classList.toggle('active', screen.id === 'screen-' + (fitko ? 'fitko' : os2027 ? 'os2027' : name));
     });
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.nav === navKey(name));
     });
     const top = document.getElementById('topbar');
-    if (top && !document.getElementById('bottom-nav').hidden) top.hidden = fitko;
+    if (top && !document.getElementById('bottom-nav').hidden) top.hidden = fitko || os2027;
     if (fitko) {
       if (window.Fitko) window.Fitko.open(name);
+      return;
+    }
+    if (os2027) {
+      if (window.OS2027) window.OS2027.open(name);
       return;
     }
     if (top) top.hidden = document.getElementById('bottom-nav').hidden;
@@ -3440,6 +3449,28 @@
     void supabase.auth.signOut();
   });
   document.getElementById('auth-form').addEventListener('submit', (event) => { void onAuthSubmit(event); });
+  const appleBtn = document.getElementById('auth-apple');
+  if (appleBtn) {
+    appleBtn.addEventListener('click', async () => {
+      showAuthError('');
+      if (!supabase) {
+        showAuthError('Supabase klient není připravený.');
+        return;
+      }
+      appleBtn.disabled = true;
+      try {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'apple',
+          options: { redirectTo: location.origin + location.pathname },
+        });
+        if (error) throw error;
+      } catch (err) {
+        showAuthError('Přihlášení přes Apple / iCloud vyžaduje zapnutí Apple provideru v Supabase Dashboard (Authentication -> Providers -> Apple).');
+      } finally {
+        appleBtn.disabled = false;
+      }
+    });
+  }
   document.getElementById('auth-toggle').addEventListener('click', () => {
     showAuthError('');
     showAuthInfo('');

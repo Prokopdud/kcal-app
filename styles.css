@@ -834,3 +834,14 @@ body {
     box-shadow: 0 0 0 10px #1a1a1a;
   }
 }
+
+/* os2027-tabbar-fit: ciste rozlozeni 6 polozek na iPhonu 390px */
+.tabbar-pill {
+  gap: 2px;
+}
+.nav-btn {
+  padding-left: 6px;
+  padding-right: 6px;
+  font-size: 10.5px;
+  min-width: 0;
+}
