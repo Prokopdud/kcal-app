@@ -1,4 +1,4 @@
-/* Osobni aplikace 2027: nativni iOS / iPadOS rozhrani s levym drawerem, editacnim modem, Stromem a vice Sisyfy */
+/* Osobni aplikace 2027 v3: Sklo nad horami + Mission Control + 3D Cesta + Radar + Strom + Sisyfove + Bento widgety */
 (function (root) {
   const data = () => root.OS2027Data;
   const ics = () => root.OS2027Ics;
@@ -10,6 +10,7 @@
     openObsMenu: true,
     catalogFilter: 'Vše',
     islandTimer: null,
+    lastScore: null,
   };
 
   function esc(str) {
@@ -18,6 +19,17 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function fmtCzechDecimal(val) {
+    return String(Number(val).toFixed(1)).replace('.', ',');
+  }
+
+  function czechShortDate() {
+    const d = new Date();
+    const days = ['NE', 'PO', 'ÚT', 'ST', 'ČT', 'PÁ', 'SO'];
+    const months = ['LED', 'ÚNO', 'BŘE', 'DUB', 'KVĚ', 'ČVN', 'ČVC', 'SRP', 'ZÁŘ', 'ŘÍJ', 'LIS', 'PRO'];
+    return days[d.getDay()] + ' ' + d.getDate() + '. ' + months[d.getMonth()];
   }
 
   function showIsland(msg) {
@@ -31,7 +43,7 @@
     clearTimeout(ui.islandTimer);
     ui.islandTimer = setTimeout(() => {
       if (el && el.parentNode) el.remove();
-    }, 2300);
+    }, 2200);
   }
 
   function spawnFloatXp(ev, text) {
@@ -43,7 +55,7 @@
     badge.style.left = x + 'px';
     badge.style.top = y + 'px';
     document.body.appendChild(badge);
-    setTimeout(() => badge.remove(), 900);
+    setTimeout(() => badge.remove(), 880);
   }
 
   function award(amount, msg, ev) {
@@ -51,28 +63,94 @@
     st.xp = Math.max(0, (st.xp || 0) + amount);
     data().save();
     if (ev) spawnFloatXp(ev, '+' + amount + ' XP');
-    if (msg) showIsland(msg + ' (+' + amount + ' XP)');
+    if (msg) showIsland(msg);
   }
 
-  function dailyPct() {
-    const st = data().state;
-    return Math.min(100, Math.round(((st.xp || 0) / 140) * 100));
-  }
-
-  function liveKcal() {
+  function liveKcalAndWeight() {
     const api = root.KcalApp;
-    if (!api || typeof api.dayTotals !== 'function' || typeof api.todayISO !== 'function') {
-      return { kcal: 0, protein: 0 };
+    let kcal = 0;
+    let protein = 0;
+    let weights = [74.2, 74.0, 73.8, 73.9, 73.6, 73.5];
+    if (api && typeof api.dayTotals === 'function' && typeof api.todayISO === 'function') {
+      try {
+        const t = api.dayTotals(api.todayISO());
+        kcal = Math.round((t && t.kcal) || 0);
+        protein = Math.round((t && (t.protein || t.protein_g)) || 0);
+      } catch (_e) {}
     }
-    try {
-      const t = api.dayTotals(api.todayISO());
-      return {
-        kcal: Math.round((t && t.kcal) || 0),
-        protein: Math.round((t && (t.protein || t.protein_g)) || 0),
-      };
-    } catch (_e) {
-      return { kcal: 0, protein: 0 };
+    if (api && typeof api.weights === 'function') {
+      try {
+        const w = api.weights();
+        if (Array.isArray(w) && w.length >= 2) {
+          weights = w.slice(-7).map((x) => Number(x.weight_kg || x.kg || x.value || 74)).filter((n) => Number.isFinite(n));
+        }
+      } catch (_e) {}
     }
+    return { kcal, protein, weights };
+  }
+
+  /* 1. Pozadi nocnich zasnezenych hor, jezera a polarni zare (Sklo nad horami) */
+  function renderAlpineBackdrop() {
+    return `
+      <div class="os-backdrop" aria-hidden="true">
+        <svg viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="osNightSky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#050b18"></stop>
+              <stop offset="48%" stop-color="#0d1e36"></stop>
+              <stop offset="76%" stop-color="#17314e"></stop>
+              <stop offset="100%" stop-color="#081322"></stop>
+            </linearGradient>
+            <radialGradient id="osAurora1" cx="28%" cy="22%" r="44%">
+              <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28"></stop>
+              <stop offset="55%" stop-color="#10b981" stop-opacity="0.12"></stop>
+              <stop offset="100%" stop-color="#10b981" stop-opacity="0"></stop>
+            </radialGradient>
+            <radialGradient id="osAurora2" cx="76%" cy="28%" r="42%">
+              <stop offset="0%" stop-color="#ff8a2b" stop-opacity="0.18"></stop>
+              <stop offset="60%" stop-color="#6366f1" stop-opacity="0.11"></stop>
+              <stop offset="100%" stop-color="#6366f1" stop-opacity="0"></stop>
+            </radialGradient>
+            <linearGradient id="osLakeGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#112844"></stop>
+              <stop offset="100%" stop-color="#050c17"></stop>
+            </linearGradient>
+          </defs>
+          <rect width="1200" height="900" fill="url(#osNightSky)"></rect>
+          <ellipse cx="340" cy="210" rx="520" ry="200" fill="url(#osAurora1)"></ellipse>
+          <ellipse cx="900" cy="260" rx="460" ry="180" fill="url(#osAurora2)"></ellipse>
+          <!-- Hvezdy -->
+          <g fill="#ffffff">
+            <circle class="os-firefly" cx="120" cy="88" r="1.6"></circle>
+            <circle class="os-firefly" cx="240" cy="145" r="1.2" style="animation-delay:0.8s"></circle>
+            <circle class="os-firefly" cx="410" cy="72" r="1.8" style="animation-delay:1.5s"></circle>
+            <circle class="os-firefly" cx="590" cy="110" r="1.3" style="animation-delay:2.1s"></circle>
+            <circle class="os-firefly" cx="740" cy="64" r="1.7" style="animation-delay:0.5s"></circle>
+            <circle class="os-firefly" cx="890" cy="130" r="1.4" style="animation-delay:1.9s"></circle>
+            <circle class="os-firefly" cx="1060" cy="86" r="1.9" style="animation-delay:1.1s"></circle>
+            <circle cx="315" cy="195" r="1" opacity="0.55"></circle>
+            <circle cx="670" cy="175" r="1.1" opacity="0.5"></circle>
+            <circle cx="965" cy="190" r="1" opacity="0.6"></circle>
+          </g>
+          <!-- Mesic -->
+          <circle cx="980" cy="155" r="46" fill="#fef3c7" opacity="0.09"></circle>
+          <circle cx="980" cy="155" r="21" fill="#fef3c7" opacity="0.88"></circle>
+          <!-- Vzdalene zasnezene hory -->
+          <polygon points="0,600 185,370 360,540 545,320 750,535 955,345 1130,520 1200,450 1200,640 0,640" fill="#0d1e33"></polygon>
+          <polygon points="545,320 595,388 564,398 544,370 518,392" fill="#dbeafe" opacity="0.24"></polygon>
+          <polygon points="955,345 998,402 972,412 952,386 924,405" fill="#dbeafe" opacity="0.22"></polygon>
+          <!-- Predni hreben -->
+          <polygon points="0,640 120,470 310,600 470,450 680,610 860,465 1080,615 1200,535 1200,660 0,660" fill="#081526"></polygon>
+          <!-- Zrcadlici se jezero -->
+          <rect x="0" y="640" width="1200" height="260" fill="url(#osLakeGrad)"></rect>
+          <polygon points="470,640 545,785 620,640" fill="#22d3ee" opacity="0.06"></polygon>
+          <polygon points="910,640 980,790 1050,640" fill="#ff8a2b" opacity="0.09"></polygon>
+          <line x1="940" y1="675" x2="1020" y2="675" stroke="#fef3c7" stroke-width="2" opacity="0.25"></line>
+          <line x1="955" y1="705" x2="1008" y2="705" stroke="#fef3c7" stroke-width="1.5" opacity="0.18"></line>
+          <line x1="965" y1="735" x2="995" y2="735" stroke="#ff8a2b" stroke-width="1.5" opacity="0.20"></line>
+        </svg>
+      </div>
+    `;
   }
 
   function renderRingMini(pct) {
@@ -84,29 +162,163 @@
         <circle cx="17" cy="17" r="${r}" fill="none" stroke="var(--os-border)" stroke-width="3.5"></circle>
         <circle cx="17" cy="17" r="${r}" fill="none" stroke="var(--os-accent)" stroke-width="3.5" stroke-linecap="round"
           stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${dash.toFixed(1)}" transform="rotate(-90 17 17)"
-          style="transition:stroke-dashoffset 0.5s cubic-bezier(0.22,1,0.36,1)"></circle>
+          style="transition:stroke-dashoffset 0.55s cubic-bezier(0.22,1,0.36,1)"></circle>
         <text x="17" y="20.5" text-anchor="middle" fill="var(--os-text)" font-size="8.5" font-weight="800">${pct}%</text>
       </svg>
     `;
   }
 
+  /* 2. 3D Izometricka cesta (Video 2 @humzabuilds) */
+  function renderIsometricPathSvg(st, score) {
+    const isPaper = st.theme === 'paper';
+    const bgTop = isPaper ? '#EDE4D6' : st.theme === 'mission' ? '#0C0E13' : '#091526';
+    const bgBot = isPaper ? '#F7F1E7' : st.theme === 'mission' ? '#141720' : '#0F223B';
+    const totalTiles = 10;
+    const activeCount = Math.max(1, Math.min(totalTiles, Math.round((score / 100) * totalTiles)));
+
+    // 10 isometric tiles winding smoothly upward right
+    const coords = [
+      [88, 250], [142, 232], [196, 214], [250, 196], [292, 172],
+      [346, 154], [400, 136], [442, 112], [496, 94], [546, 74],
+    ];
+
+    const tilesHtml = coords.map(([cx, cy], idx) => {
+      const lit = idx < activeCount;
+      const isCurrent = idx === activeCount - 1;
+      const topFill = lit ? 'url(#osTileLit)' : (isPaper ? '#D9CEBE' : '#1B2A40');
+      const leftFill = lit ? '#C85A17' : (isPaper ? '#BFB2A0' : '#111D2E');
+      const rightFill = lit ? '#9C410D' : (isPaper ? '#A89B89' : '#0B1422');
+      const strokeCol = lit ? '#FFD29D' : (isPaper ? '#B5A896' : '#2C415E');
+
+      return `
+        <g style="transition:all 0.45s ease">
+          ${lit ? `<ellipse cx="${cx}" cy="${cy + 18}" rx="26" ry="10" fill="var(--os-accent)" opacity="0.22"></ellipse>` : ''}
+          <!-- Left side depth -->
+          <polygon points="${cx - 26},${cy} ${cx},${cy + 13} ${cx},${cy + 23} ${cx - 26},${cy + 10}" fill="${leftFill}"></polygon>
+          <!-- Right side depth -->
+          <polygon points="${cx + 26},${cy} ${cx},${cy + 13} ${cx},${cy + 23} ${cx + 26},${cy + 10}" fill="${rightFill}"></polygon>
+          <!-- Top diamond face -->
+          <polygon points="${cx},${cy - 13} ${cx + 26},${cy} ${cx},${cy + 13} ${cx - 26},${cy}" fill="${topFill}" stroke="${strokeCol}" stroke-width="${isCurrent ? 1.8 : 1}"></polygon>
+          <text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="${lit ? '#1C0D02' : (isPaper ? '#57534E' : '#7C93B0')}" font-size="8.5" font-weight="900">${idx + 1}</text>
+        </g>
+      `;
+    }).join('');
+
+    const [px, py] = coords[activeCount - 1] || coords[0];
+
+    return `
+      <svg class="os-svg-scene" viewBox="0 0 600 300" role="img" aria-label="3D izometrická cesta pokroku">
+        <defs>
+          <linearGradient id="osIsoBg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${bgTop}"></stop>
+            <stop offset="100%" stop-color="${bgBot}"></stop>
+          </linearGradient>
+          <linearGradient id="osTileLit" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#FFB347"></stop>
+            <stop offset="100%" stop-color="#FF6B1A"></stop>
+          </linearGradient>
+        </defs>
+        <rect width="600" height="300" fill="url(#osIsoBg)"></rect>
+        <!-- Vzdalena silueta hor + hvezdy -->
+        <polygon points="0,230 130,130 270,215 410,110 560,205 600,175 600,300 0,300" fill="${isPaper ? '#DFD5C5' : '#0B1A2F'}" opacity="0.65"></polygon>
+        <circle class="os-firefly" cx="95" cy="48" r="1.8" fill="#ffb347"></circle>
+        <circle class="os-firefly" cx="235" cy="36" r="1.6" fill="#38bdf8" style="animation-delay:1s"></circle>
+        <circle class="os-firefly" cx="465" cy="40" r="1.8" fill="#ffb347" style="animation-delay:1.8s"></circle>
+        ${tilesHtml}
+        <!-- Izometricka postavicka skakajici po dlazdicich -->
+        <g transform="translate(${px}, ${py - 12})" style="transition:transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1)">
+          <g class="os-char-hop">
+            <ellipse cx="0" cy="11" rx="10" ry="4" fill="#000000" opacity="0.32"></ellipse>
+            <!-- Nohy -->
+            <rect x="-5" y="1" width="3.8" height="9" rx="1.9" fill="#1E293B"></rect>
+            <rect x="1.2" y="1" width="3.8" height="9" rx="1.9" fill="#1E293B"></rect>
+            <!-- Trup (bunda) -->
+            <rect x="-7.5" y="-13" width="15" height="16" rx="6" fill="#FFFFFF"></rect>
+            <rect x="-4" y="-9" width="8" height="6" rx="2" fill="var(--os-accent)"></rect>
+            <!-- Hlava + kapuce -->
+            <circle cx="0" cy="-21" r="7.5" fill="#FDE68A"></circle>
+            <path d="M -7 -23 Q 0 -31 7 -23" fill="var(--os-accent)"></path>
+            <circle cx="2.5" cy="-21" r="1.1" fill="#1C1917"></circle>
+          </g>
+        </g>
+        <text x="16" y="24" fill="${isPaper ? '#1C1917' : '#F6F8FC'}" font-size="12.5" font-weight="800">3D Cesta dneška · krok ${activeCount} / ${totalTiles} (${score} %)</text>
+        <text x="16" y="41" fill="${isPaper ? '#695E53' : '#9EB3CC'}" font-size="10.5">Zaškrtněte úkol v Top 3 nebo návyk a postavička skočí na další dlaždici</text>
+      </svg>
+    `;
+  }
+
+  /* 3. Hexagonalni radarovy graf TELO & MYSL (Video 1 @notanotheragency.ai) */
+  function renderHexRadarSvg(st) {
+    const isPaper = st.theme === 'paper';
+    const bg = isPaper ? '#F3ECE0' : st.theme === 'mission' ? '#0D0F14' : '#0A1628';
+    const gridCol = isPaper ? 'rgba(68,52,34,0.16)' : 'rgba(255,255,255,0.12)';
+    const textCol = isPaper ? '#1C1917' : '#F3F6FB';
+    const areas = (st.areas || []).slice(0, 6);
+    const cx = 300;
+    const cy = 176;
+    const maxR = 94;
+
+    function pt(idx, total, ratio) {
+      const ang = (-Math.PI / 2) + (idx * 2 * Math.PI) / total;
+      return [cx + Math.cos(ang) * maxR * ratio, cy + Math.sin(ang) * maxR * ratio];
+    }
+
+    const rings = [0.25, 0.5, 0.75, 1.0].map((r) => {
+      const pts = areas.map((_, i) => pt(i, areas.length, r).map((v) => v.toFixed(1)).join(',')).join(' ');
+      return `<polygon points="${pts}" fill="none" stroke="${gridCol}" stroke-width="1"></polygon>`;
+    }).join('');
+
+    const spokes = areas.map((_, i) => {
+      const [x, y] = pt(i, areas.length, 1);
+      return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${gridCol}" stroke-width="1"></line>`;
+    }).join('');
+
+    const polyPoints = areas.map((a, i) => {
+      const pct = Math.max(14, data().areaProgress(a)) / 100;
+      return pt(i, areas.length, pct).map((v) => v.toFixed(1)).join(',');
+    }).join(' ');
+
+    const vertices = areas.map((a, i) => {
+      const pct = data().areaProgress(a);
+      const anki = data().ankiColorForPct(pct);
+      const [vx, vy] = pt(i, areas.length, Math.max(14, pct) / 100);
+      const [lx, ly] = pt(i, areas.length, 1.24);
+      const selected = st.selectedArea === a.id;
+      return `
+        <g data-os-area="${esc(a.id)}" style="cursor:pointer">
+          <circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${selected ? 9.5 : 6.5}" fill="${anki.color}" stroke="#ffffff" stroke-width="${selected ? 2.2 : 1.2}" style="transition:all 0.3s ease"></circle>
+          <text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="middle" fill="${selected ? 'var(--os-accent)' : textCol}" font-size="11.5" font-weight="${selected ? 900 : 700}">${esc(a.shortLabel || a.label)} (${pct}%)</text>
+        </g>
+      `;
+    }).join('');
+
+    return `
+      <svg class="os-svg-scene" viewBox="0 0 600 315" role="img" aria-label="Hexagonální radarový graf Tělo a Mysl">
+        <rect width="600" height="315" fill="${bg}"></rect>
+        ${rings}
+        ${spokes}
+        <polygon points="${polyPoints}" fill="var(--os-accent)" fill-opacity="0.26" stroke="var(--os-accent)" stroke-width="2.6" stroke-linejoin="round" style="transition:all 0.45s ease"></polygon>
+        ${vertices}
+        <text x="16" y="23" fill="var(--os-muted)" font-size="11" font-weight="800" letter-spacing="0.06em">TĚLO &amp; MYSL · KLEPNUTÍM NA VRCHOL OTEVŘETE OBLAST</text>
+      </svg>
+    `;
+  }
+
+  /* 4. Botanicky Rustovy strom */
   function renderBotanicalTreeSvg(st) {
     const isPaper = st.theme === 'paper';
-    const skyTop = isPaper ? '#E5F2EA' : st.theme === 'ocean' ? '#071426' : st.theme === 'gold' ? '#1A1611' : '#0B1613';
-    const skyBot = isPaper ? '#FBF7EF' : st.theme === 'ocean' ? '#0F223D' : st.theme === 'gold' ? '#261F17' : '#13201B';
-    const bark = isPaper ? '#6B4C35' : '#7D5C43';
-    const barkDark = isPaper ? '#513724' : '#583E2B';
+    const skyTop = isPaper ? '#E5F2EA' : st.theme === 'mission' ? '#0C0E13' : '#081524';
+    const skyBot = isPaper ? '#FBF7EF' : st.theme === 'mission' ? '#151822' : '#10243A';
+    const bark = isPaper ? '#6B4C35' : '#805E45';
     const textCol = isPaper ? '#1C1917' : '#F4F7F5';
-    const mutedCol = isPaper ? '#57534E' : '#A9B8B0';
-
     const areas = st.areas || [];
     const slots = [
-      { x: 132, y: 126, cx1: 252, cy1: 185, cx2: 190, cy2: 150 },
-      { x: 240, y: 74, cx1: 282, cy1: 155, cx2: 262, cy2: 108 },
-      { x: 378, y: 76, cx1: 318, cy1: 155, cx2: 348, cy2: 108 },
-      { x: 472, y: 132, cx1: 348, cy1: 185, cx2: 418, cy2: 152 },
-      { x: 158, y: 204, cx1: 258, cy1: 218, cx2: 208, cy2: 212 },
-      { x: 444, y: 204, cx1: 342, cy1: 218, cx2: 394, cy2: 212 },
+      { x: 122, y: 122, cx1: 252, cy1: 185, cx2: 186, cy2: 148 },
+      { x: 236, y: 72, cx1: 282, cy1: 155, cx2: 260, cy2: 106 },
+      { x: 374, y: 72, cx1: 318, cy1: 155, cx2: 348, cy2: 106 },
+      { x: 478, y: 126, cx1: 348, cy1: 185, cx2: 418, cy2: 150 },
+      { x: 156, y: 204, cx1: 258, cy1: 218, cx2: 206, cy2: 210 },
+      { x: 444, y: 204, cx1: 342, cy1: 218, cx2: 394, cy2: 210 },
     ];
 
     const nodesHtml = areas.slice(0, 6).map((a, idx) => {
@@ -114,82 +326,59 @@
       const pct = data().areaProgress(a);
       const anki = data().ankiColorForPct(pct);
       const selected = st.selectedArea === a.id;
-      const r = selected ? 26 : 22;
+      const r = selected ? 24 : 20;
       const ringR = r + 5;
       const ringC = 2 * Math.PI * ringR;
       const dash = ringC - (pct / 100) * ringC;
-      const shortLbl = a.label.length > 18 ? a.label.slice(0, 17) + '…' : a.label;
-
       return `
         <g data-os-area="${esc(a.id)}" style="cursor:pointer">
-          <path d="M 300 200 C ${p.cx1} ${p.cy1}, ${p.cx2} ${p.cy2}, ${p.x} ${p.y}" fill="none"
-            stroke="${selected ? anki.color : bark}" stroke-width="${selected ? 6 : 4.2}" stroke-linecap="round"
-            style="transition:stroke 0.35s ease, stroke-width 0.25s ease"></path>
+          <path d="M 300 198 C ${p.cx1} ${p.cy1}, ${p.cx2} ${p.cy2}, ${p.x} ${p.y}" fill="none" stroke="${selected ? anki.color : bark}" stroke-width="${selected ? 5.5 : 4}" stroke-linecap="round"></path>
           <g class="os-canopy-sway">
-            <circle cx="${p.x - 18}" cy="${p.y - 16}" r="14" fill="${anki.color}" opacity="0.20"></circle>
-            <circle cx="${p.x + 19}" cy="${p.y - 14}" r="12" fill="${anki.color}" opacity="0.18"></circle>
-            <circle cx="${p.x}" cy="${p.y - 20}" r="15" fill="${anki.color}" opacity="0.14"></circle>
+            <circle cx="${p.x - 15}" cy="${p.y - 14}" r="12" fill="${anki.color}" opacity="0.2"></circle>
+            <circle cx="${p.x + 15}" cy="${p.y - 12}" r="11" fill="${anki.color}" opacity="0.18"></circle>
           </g>
-          <circle cx="${p.x}" cy="${p.y}" r="${ringR}" fill="none" stroke="${anki.color}" stroke-opacity="0.25" stroke-width="3"></circle>
+          <circle cx="${p.x}" cy="${p.y}" r="${ringR}" fill="none" stroke="${anki.color}" stroke-opacity="0.24" stroke-width="3"></circle>
           <circle cx="${p.x}" cy="${p.y}" r="${ringR}" fill="none" stroke="${anki.color}" stroke-width="3.2" stroke-linecap="round"
-            stroke-dasharray="${ringC.toFixed(1)}" stroke-dashoffset="${dash.toFixed(1)}" transform="rotate(-90 ${p.x} ${p.y})"
-            style="transition:stroke-dashoffset 0.55s cubic-bezier(0.22,1,0.36,1), stroke 0.35s ease"></circle>
-          <circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${anki.color}" opacity="${selected ? 0.96 : 0.86}"
-            style="transition:all 0.3s cubic-bezier(0.34,1.56,0.64,1)"></circle>
-          <circle cx="${p.x - 6}" cy="${p.y - 7}" r="5" fill="#ffffff" opacity="0.28"></circle>
-          <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">${pct}%</text>
-          <text x="${p.x}" y="${p.y + r + 18}" text-anchor="middle" fill="${textCol}" font-size="11.5" font-weight="${selected ? 800 : 600}">${esc(shortLbl)}</text>
+            stroke-dasharray="${ringC.toFixed(1)}" stroke-dashoffset="${dash.toFixed(1)}" transform="rotate(-90 ${p.x} ${p.y})"></circle>
+          <circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${anki.color}" opacity="0.92"></circle>
+          <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="800">${pct}%</text>
+          <text x="${p.x}" y="${p.y + r + 16}" text-anchor="middle" fill="${textCol}" font-size="11" font-weight="${selected ? 800 : 600}">${esc(a.shortLabel || a.label)}</text>
         </g>
       `;
     }).join('');
 
     return `
-      <svg class="os-svg-scene" viewBox="0 0 600 325" role="img" aria-label="Růstový strom dovedností">
+      <svg class="os-svg-scene" viewBox="0 0 600 315" role="img" aria-label="Růstový strom dovedností">
         <defs>
           <linearGradient id="osBotSky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${skyTop}"></stop>
             <stop offset="100%" stop-color="${skyBot}"></stop>
           </linearGradient>
-          <radialGradient id="osBotGlow" cx="50%" cy="44%" r="50%">
-            <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"></stop>
-            <stop offset="100%" stop-color="#10b981" stop-opacity="0"></stop>
-          </radialGradient>
         </defs>
-        <rect x="0" y="0" width="600" height="325" fill="url(#osBotSky)"></rect>
-        <circle cx="300" cy="148" r="165" fill="url(#osBotGlow)"></circle>
-        <circle class="os-firefly" cx="88" cy="78" r="2.2" fill="#fbbf24"></circle>
-        <circle class="os-firefly" cx="512" cy="86" r="2.4" fill="#34d399" style="animation-delay:1.1s"></circle>
-        <circle class="os-firefly" cx="298" cy="36" r="2" fill="#38bdf8" style="animation-delay:2.1s"></circle>
-        <ellipse cx="300" cy="298" rx="235" ry="20" fill="#10b981" opacity="0.13"></ellipse>
-        <path d="M 244 299 Q 282 288 288 262 Q 292 222 293 176 L 307 176 Q 308 222 312 262 Q 318 288 356 299 Q 322 295 300 292 Q 278 295 244 299 Z" fill="${bark}"></path>
-        <path d="M 294 276 Q 296 226 297 182" fill="none" stroke="${barkDark}" stroke-width="2.5" opacity="0.6"></path>
-        <path d="M 304 270 Q 303 224 302 186" fill="none" stroke="${barkDark}" stroke-width="2" opacity="0.5"></path>
+        <rect width="600" height="315" fill="url(#osBotSky)"></rect>
+        <ellipse cx="300" cy="292" rx="225" ry="18" fill="var(--os-accent)" opacity="0.11"></ellipse>
+        <path d="M 248 292 Q 282 280 288 256 Q 292 218 293 176 L 307 176 Q 308 218 312 256 Q 318 280 352 292 Q 320 288 300 286 Q 280 288 248 292 Z" fill="${bark}"></path>
         ${nodesHtml}
-        <text x="16" y="24" fill="${mutedCol}" font-size="11.5" font-weight="700">Barvy jako v Anki: červená → oranžová → zelená → modrá</text>
+        <text x="16" y="23" fill="var(--os-muted)" font-size="11" font-weight="700">Barvy jako v Anki: červená → oranžová → zelená → modrá</text>
       </svg>
     `;
   }
 
+  /* 5. Multi-Sisyfos */
   function renderAthleticClimber(x, y, boulderColor, inkColor, rotDeg, scale) {
     const s = scale || 1;
     return `
-      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${s})" style="transition:transform 0.75s cubic-bezier(0.22,1,0.36,1)">
-        <!-- Textured boulder with craters and shadow -->
-        <g transform="translate(22, -19) rotate(${rotDeg.toFixed(0)})" style="transition:transform 0.75s cubic-bezier(0.22,1,0.36,1)">
-          <circle cx="0" cy="0" r="19" fill="${boulderColor}" opacity="0.22"></circle>
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${s})" style="transition:transform 0.7s cubic-bezier(0.22,1,0.36,1)">
+        <g transform="translate(22, -19) rotate(${rotDeg.toFixed(0)})">
           <circle cx="0" cy="0" r="15" fill="${boulderColor}"></circle>
-          <path d="M -10 -5 A 13 13 0 0 1 8 -10" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.35"></path>
-          <circle cx="-4" cy="-3" r="2.6" fill="#000000" opacity="0.20"></circle>
-          <circle cx="5" cy="4" r="3.1" fill="#000000" opacity="0.22"></circle>
-          <circle cx="-5" cy="6" r="1.8" fill="#000000" opacity="0.16"></circle>
+          <circle cx="-4" cy="-3" r="2.5" fill="#000" opacity="0.2"></circle>
+          <circle cx="5" cy="4" r="3" fill="#000" opacity="0.22"></circle>
         </g>
-        <!-- Athletic leaning climber silhouette -->
-        <circle cx="-3" cy="-29" r="5.2" fill="${inkColor}"></circle>
+        <circle cx="-3" cy="-29" r="5" fill="${inkColor}"></circle>
         <path d="M -5 -23 L -13 -8 L -7 -7 L 1 -19 Z" fill="${inkColor}"></path>
-        <path d="M -3 -20 L 8 -20" stroke="${inkColor}" stroke-width="3.6" stroke-linecap="round"></path>
-        <path d="M -5 -16 L 7 -14" stroke="${inkColor}" stroke-width="3.2" stroke-linecap="round"></path>
-        <path d="M -11 -9 L -20 2 L -14 5" fill="none" stroke="${inkColor}" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"></path>
-        <path d="M -8 -8 L -2 2 L 3 2" fill="none" stroke="${inkColor}" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="M -3 -20 L 8 -20" stroke="${inkColor}" stroke-width="3.5" stroke-linecap="round"></path>
+        <path d="M -11 -9 L -19 2 L -13 5" fill="none" stroke="${inkColor}" stroke-width="3.5" stroke-linecap="round"></path>
+        <path d="M -8 -8 L -2 2 L 3 2" fill="none" stroke="${inkColor}" stroke-width="3.5" stroke-linecap="round"></path>
       </g>
     `;
   }
@@ -200,70 +389,159 @@
     const anki = data().ankiColorForPct(pct);
     const t = Math.max(0.08, Math.min(0.92, pct / 100));
     const x = 64 + t * 442;
-    const y = 278 - t * 192;
-    const sunY = 175 - t * 114;
-    const rotDeg = t * 520;
-    const skyTop = isPaper ? (pct > 55 ? '#FDECD2' : '#DCE9F6') : (pct > 55 ? '#1B2840' : '#090F1B');
-    const skyBot = isPaper ? (pct > 55 ? '#F7D2AD' : '#F4EFE6') : (pct > 55 ? '#3C283B' : '#16212D');
-    const ridgeFar = isPaper ? '#DED6C9' : '#131D24';
-    const ridgeMid = isPaper ? '#CFC6B7' : '#1C282B';
-    const ridgeFront = isPaper ? '#BFB4A3' : '#25332F';
+    const y = 268 - t * 184;
     const ink = isPaper ? '#1C1917' : '#F4F7F5';
-    const muted = isPaper ? '#57534E' : '#B2C0B9';
-
     return `
-      <svg class="os-svg-scene" viewBox="0 0 600 320" role="img" aria-label="Sisyfův výstup na horu">
-        <defs>
-          <linearGradient id="osSiSky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="${skyTop}"></stop>
-            <stop offset="100%" stop-color="${skyBot}"></stop>
-          </linearGradient>
-          <linearGradient id="osSiTrail" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stop-color="${anki.color}" stop-opacity="0.2"></stop>
-            <stop offset="100%" stop-color="${anki.color}" stop-opacity="1"></stop>
-          </linearGradient>
-        </defs>
-        <rect x="0" y="0" width="600" height="320" fill="url(#osSiSky)"></rect>
-        ${!isPaper ? `<g class="os-firefly"><circle cx="84" cy="48" r="1.5" fill="#fff"></circle><circle cx="164" cy="34" r="1.3" fill="#fff"></circle><circle cx="255" cy="58" r="1.8" fill="#fff"></circle><circle cx="378" cy="36" r="1.4" fill="#fff"></circle><circle cx="465" cy="46" r="1.6" fill="#fff"></circle></g>` : ''}
-        <circle cx="496" cy="${sunY.toFixed(1)}" r="40" fill="#fbbf24" opacity="0.20"></circle>
-        <circle cx="496" cy="${sunY.toFixed(1)}" r="19" fill="#fbbf24" opacity="0.92"></circle>
-        <polygon points="0,290 150,158 290,290" fill="${ridgeFar}" opacity="0.75"></polygon>
-        <polygon points="180,290 385,132 580,290" fill="${ridgeMid}" opacity="0.82"></polygon>
-        <polygon points="34,290 536,72 584,290" fill="${ridgeFront}"></polygon>
-        <line x1="64" y1="278" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="url(#osSiTrail)" stroke-width="6" stroke-linecap="round"></line>
-        <circle cx="536" cy="72" r="12" fill="#fbbf24" opacity="0.25"></circle>
-        <circle cx="536" cy="72" r="6" fill="#fbbf24"></circle>
-        ${renderAthleticClimber(x, y, anki.color, ink, rotDeg, 1)}
-        <text x="16" y="25" fill="${ink}" font-size="13" font-weight="800">${esc(area.label)} · ${pct} % (${esc(anki.label)})</text>
-        <text x="16" y="43" fill="${muted}" font-size="11">Další vrchol: ${esc(area.nextGoal)}</text>
+      <svg class="os-svg-scene" viewBox="0 0 600 300" role="img" aria-label="Sisyfův výstup na horu">
+        <rect width="600" height="300" fill="${isPaper ? '#EBE2D5' : '#0B1525'}"></rect>
+        <polygon points="34,280 536,68 584,280" fill="${isPaper ? '#C5B8A5' : '#1A293E'}"></polygon>
+        <line x1="64" y1="268" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${anki.color}" stroke-width="5.5" stroke-linecap="round"></line>
+        <circle cx="536" cy="68" r="7" fill="#ffb347"></circle>
+        ${renderAthleticClimber(x, y, anki.color, ink, t * 480, 1)}
+        <text x="16" y="24" fill="${ink}" font-size="13" font-weight="800">${esc(area.label)} · ${pct} %</text>
       </svg>
     `;
   }
 
-  function renderMiniSisyphusCard(st, area) {
-    const isPaper = st.theme === 'paper';
-    const pct = data().areaProgress(area);
-    const anki = data().ankiColorForPct(pct);
-    const t = Math.max(0.1, Math.min(0.9, pct / 100));
-    const x = 18 + t * 124;
-    const y = 74 - t * 50;
-    const ink = isPaper ? '#1C1917' : '#F4F7F5';
-    const selected = st.selectedArea === area.id;
+  /* 6. 4 Mission Control Mini-Widgety (Voda, Spanek, Vaha/Kalorie, Cteni) */
+  function renderWidgetsBlock(st) {
+    const waterPct = Math.min(100, Math.round(((st.water || 0) / Math.max(1, st.waterGoal || 8)) * 100));
+    // Liquid top Y inside glass (empty = 76, full = 14)
+    const liquidY = 76 - (waterPct / 100) * 60;
+
+    const sleepHist = st.sleepHistory || [7, 6.5, 8, 7.5, 6, 8.5, st.sleepHours || 7.5];
+    const sleepBars = sleepHist.map((h, idx) => {
+      const barH = Math.max(6, Math.min(48, (h / 10) * 48));
+      const isToday = idx === sleepHist.length - 1;
+      return `<rect x="${idx * 18 + 4}" y="${52 - barH}" width="11" height="${barH}" rx="3.5" fill="${isToday ? 'var(--os-accent)' : 'rgba(255,138,43,0.42)'}" style="transition:all 0.35s ease"></rect>`;
+    }).join('');
+
+    const { kcal, protein, weights } = liveKcalAndWeight();
+    const minW = Math.min.apply(null, weights) - 0.5;
+    const maxW = Math.max.apply(null, weights) + 0.5;
+    const spanW = Math.max(0.5, maxW - minW);
+    const wPts = weights.map((val, i) => {
+      const px = (i / Math.max(1, weights.length - 1)) * 116 + 4;
+      const py = 46 - ((val - minW) / spanW) * 36;
+      return px.toFixed(1) + ',' + py.toFixed(1);
+    }).join(' ');
+    const latestW = weights[weights.length - 1] || 73.5;
+
+    const readMin = st.readingMin || 0;
+    const readGoal = st.readingGoal || 30;
+    const readPct = Math.min(100, Math.round((readMin / readGoal) * 100));
+    const rr = 20;
+    const rc = 2 * Math.PI * rr;
+    const rDash = rc - (readPct / 100) * rc;
+    const readHist = st.readingHistory || [15, 25, 10, 30, 20, 35, readMin];
+    const readBars = readHist.map((m, i) => {
+      const bh = Math.max(5, Math.min(34, (m / 45) * 34));
+      return `<rect x="${i * 11 + 2}" y="${36 - bh}" width="7" height="${bh}" rx="2.5" fill="${i === readHist.length - 1 ? 'var(--os-accent)' : 'rgba(255,138,43,0.38)'}"></rect>`;
+    }).join('');
 
     return `
-      <div class="os-mini-sisy ${selected ? 'selected' : ''}" data-os-area="${esc(area.id)}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
-          <span style="font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(area.label)}</span>
-          <span style="font-size:11.5px;font-weight:800;color:${anki.color}">${pct}%</span>
+      <div class="os-widgets-grid">
+        <!-- VODA (animovana tekutina ve sklenici) -->
+        <div class="os-mini-widget">
+          <div class="os-card-head" style="margin-bottom:0">
+            <span class="os-micro">VODA</span>
+            <span class="os-badge">${st.water} / ${st.waterGoal}</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <svg width="58" height="84" viewBox="0 0 64 88" aria-label="Hladina vody">
+              <defs>
+                <clipPath id="osGlassClip">
+                  <path d="M 10 10 L 54 10 L 48 78 Q 47 82 42 82 L 22 82 Q 17 82 16 78 Z"></path>
+                </clipPath>
+                <linearGradient id="osWaterFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#FFB347"></stop>
+                  <stop offset="100%" stop-color="#FF6B1A"></stop>
+                </linearGradient>
+              </defs>
+              <g clip-path="url(#osGlassClip)">
+                <g transform="translate(0, ${liquidY.toFixed(1)})" style="transition:transform 0.55s cubic-bezier(0.22, 1, 0.36, 1)">
+                  <path class="os-water-wave" d="M -28 4 Q -21 0 -14 4 T 0 4 T 14 4 T 28 4 T 42 4 T 56 4 T 70 4 T 84 4 L 84 90 L -28 90 Z" fill="url(#osWaterFill)"></path>
+                </g>
+              </g>
+              <path d="M 10 10 L 54 10 L 48 78 Q 47 82 42 82 L 22 82 Q 17 82 16 78 Z" fill="none" stroke="var(--os-border)" stroke-width="2.2"></path>
+            </svg>
+            <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+              <div class="os-big-num">${waterPct}%</div>
+              <div class="os-row" style="gap:5px">
+                <button type="button" class="os-btn sm" data-os-water="-1" aria-label="Ubírat vodu">−</button>
+                <button type="button" class="os-btn sm primary" data-os-water="1" aria-label="Přidat sklenici vody">+</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <svg viewBox="0 0 170 86" width="100%" style="display:block;border-radius:10px;background:var(--os-bg-subtle)">
-          <polygon points="10,78 154,18 164,78" fill="var(--os-card)" opacity="0.9"></polygon>
-          <line x1="18" y1="74" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${anki.color}" stroke-width="3.2" stroke-linecap="round"></line>
-          ${renderAthleticClimber(x, y, anki.color, ink, t * 400, 0.52)}
-        </svg>
-        <div class="os-meta" style="margin-top:4px">${esc(anki.label)} · ${area.skills.length} cílů</div>
+
+        <!-- SPANEK -->
+        <div class="os-mini-widget">
+          <div class="os-card-head" style="margin-bottom:0">
+            <span class="os-micro">SPÁNEK</span>
+            <span class="os-meta">7 dní</span>
+          </div>
+          <div class="os-big-num">${fmtCzechDecimal(st.sleepHours || 7.5)} h</div>
+          <svg viewBox="0 0 130 54" width="100%" height="50" aria-label="Graf spánku">${sleepBars}</svg>
+          <div class="os-row" style="gap:5px">
+            <button type="button" class="os-btn sm" data-os-sleep="-0.5">−0,5 h</button>
+            <button type="button" class="os-btn sm primary" data-os-sleep="0.5">+0,5 h</button>
+          </div>
+        </div>
+
+        <!-- VAHA & KALORIE (zive z kcal-app) -->
+        <div class="os-mini-widget">
+          <div class="os-card-head" style="margin-bottom:0">
+            <span class="os-micro">VÁHA &amp; KCAL</span>
+            <span class="os-meta">${fmtCzechDecimal(latestW)} kg</span>
+          </div>
+          <div class="os-big-num">${kcal} <span style="font-size:12px;font-weight:700;color:var(--os-muted)">kcal</span></div>
+          <svg viewBox="0 0 124 50" width="100%" height="44" aria-label="Trend váhy">
+            <polyline points="${wPts}" fill="none" stroke="var(--os-accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></polyline>
+          </svg>
+          <div class="os-row" style="justify-content:space-between">
+            <span class="os-meta">${protein} g bílk.</span>
+            <button type="button" class="os-btn sm" data-os-nav-app="kalorie">Deník →</button>
+          </div>
+        </div>
+
+        <!-- CTENI / STUDIUM -->
+        <div class="os-mini-widget">
+          <div class="os-card-head" style="margin-bottom:0">
+            <span class="os-micro">ČTENÍ / STUDIUM</span>
+            <span class="os-meta">${readMin}/${readGoal}m</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <svg width="52" height="52" viewBox="0 0 52 52" style="flex-shrink:0">
+              <circle cx="26" cy="26" r="${rr}" fill="none" stroke="var(--os-border)" stroke-width="4.5"></circle>
+              <circle cx="26" cy="26" r="${rr}" fill="none" stroke="var(--os-accent)" stroke-width="4.5" stroke-linecap="round"
+                stroke-dasharray="${rc.toFixed(1)}" stroke-dashoffset="${rDash.toFixed(1)}" transform="rotate(-90 26 26)"
+                style="transition:stroke-dashoffset 0.5s cubic-bezier(0.22,1,0.36,1)"></circle>
+              <text x="26" y="30" text-anchor="middle" fill="var(--os-text)" font-size="11" font-weight="800">${readPct}%</text>
+            </svg>
+            <svg viewBox="0 0 80 38" width="100%" height="36" aria-label="Týdenní čtení">${readBars}</svg>
+          </div>
+          <button type="button" class="os-btn sm primary" data-os-read="5" style="width:100%">+5 min čtení</button>
+        </div>
       </div>
     `;
+  }
+
+  /* 7. Rocni Heatmapa 2027 (GitHub-style) */
+  function renderHeatmap2027(score) {
+    const cells = [];
+    const total = 104; // 26 sloupcu x 4 radky kompaktniho prehledu konzistence
+    for (let i = 0; i < total; i++) {
+      let lv = 0;
+      if (i === total - 1) {
+        lv = score >= 80 ? 4 : score >= 55 ? 3 : score >= 30 ? 2 : score > 0 ? 1 : 0;
+      } else {
+        const seed = (i * 37 + 13) % 11;
+        lv = seed > 8 ? 4 : seed > 6 ? 3 : seed > 3 ? 2 : seed > 1 ? 1 : 0;
+      }
+      cells.push(`<span class="os-hm-cell ${lv ? 'l' + lv : ''}" title="Den ${i + 1}"></span>`);
+    }
+    return `<div class="os-heatmap">${cells.join('')}</div>`;
   }
 
   function renderBlockControls(blockId, idx, total) {
@@ -283,44 +561,44 @@
   function renderEditStudioPanel(st) {
     if (!ui.editMode) return '';
     const themes = [
-      ['dark', 'Tmavé studio'],
+      ['aurora', 'Sklo nad horami'],
+      ['mission', 'Mission Control'],
       ['paper', 'Teplý papír'],
       ['ocean', 'Půlnoční oceán'],
-      ['gold', 'Zlatý úsvit'],
     ];
     const layouts = [
+      ['bento', 'Bento (2 sl.)'],
       ['classic', 'Klasické'],
       ['compact', 'Kompaktní'],
-      ['bento', 'Bento (2 sl.)'],
     ];
     return `
       <div class="os-card" style="border-color:var(--os-accent)">
         <div class="os-card-head">
           <h3 class="os-h2">Editační studio</h3>
-          <span class="os-badge">Vše se ukládá automaticky</span>
+          <span class="os-badge">Ukládá se automaticky</span>
         </div>
-        <div class="os-meta" style="margin-bottom:6px">Barevné téma aplikace (4 témata)</div>
+        <div class="os-micro" style="margin-bottom:6px">Barevné téma (4 témata)</div>
         <div class="os-row" style="margin-bottom:12px">
           ${themes.map(([id, lbl]) => `
             <button type="button" class="os-btn sm ${st.theme === id ? 'primary' : ''}" data-os-set-theme="${id}">${lbl}</button>
           `).join('')}
         </div>
-        <div class="os-meta" style="margin-bottom:6px">Rozložení Přehledu</div>
+        <div class="os-micro" style="margin-bottom:6px">Rozložení stránky</div>
         <div class="os-row" style="margin-bottom:12px">
           ${layouts.map(([id, lbl]) => `
             <button type="button" class="os-btn sm ${st.layout === id ? 'primary' : ''}" data-os-set-layout="${id}">${lbl}</button>
           `).join('')}
         </div>
         ${(st.hiddenBlocks || []).length ? `
-          <div class="os-meta" style="margin-bottom:6px">Skryté bloky (klepnutím vrátíte zpět)</div>
+          <div class="os-micro" style="margin-bottom:6px">Skryté bloky</div>
           <div class="os-row" style="margin-bottom:12px">
             ${st.hiddenBlocks.map((b) => `<button type="button" class="os-btn sm" data-os-show-block="${esc(b)}">+ Zobrazit ${esc(b)}</button>`).join('')}
           </div>
         ` : ''}
-        <div class="os-meta" style="margin-bottom:6px">Přidat novou životní oblast (přidá větev i vlastního Sisyfa)</div>
+        <div class="os-micro" style="margin-bottom:6px">Nová životní oblast (přidá vrchol do Radaru, větev i Sisyfa)</div>
         <div class="os-row" style="margin-bottom:12px">
-          <input class="os-input" id="os-new-area-name" type="text" placeholder="Např. Finance, Hudba, Angličtina..." style="flex:1;min-width:170px" />
-          <button type="button" class="os-btn primary sm" data-os-action="add-area">+ Nová oblast</button>
+          <input class="os-input" id="os-new-area-name" type="text" placeholder="Např. Finance, Hudba, Angličtina..." style="flex:1;min-width:160px" />
+          <button type="button" class="os-btn primary sm" data-os-action="add-area">+ Oblast</button>
         </div>
         <div class="os-row">
           <button type="button" class="os-btn sm" data-os-action="export-json">Zálohovat JSON</button>
@@ -331,76 +609,129 @@
   }
 
   function renderHomeSection(st) {
+    const score = data().computeTodayScore(st);
     const activeArea = st.areas.find((a) => a.id === st.selectedArea) || st.areas[0];
     const umim = activeArea.skills.filter((s) => s.mastery >= 2);
     const neumim = activeArea.skills.filter((s) => s.mastery < 2);
-    const kcal = liveKcal();
 
-    // Smart "Co mám teď dělat?" picks top red/orange skills + unfinished habits
+    const r = 56;
+    const c = 2 * Math.PI * r;
+    const dash = c - (score / 100) * c;
+
     const suggestions = [];
     for (const a of st.areas) {
       for (const sk of a.skills) {
-        if (sk.mastery <= 1 && suggestions.length < 2) {
+        if (sk.mastery <= 1 && suggestions.length < 3) {
           suggestions.push({ type: 'skill', areaId: a.id, areaLabel: a.label, id: sk.id, text: sk.text, mastery: sk.mastery });
         }
       }
     }
-    const nextHabit = st.habits.find((h) => !(st.doneHabits || []).includes(h.id));
-    if (nextHabit) {
-      suggestions.push({ type: 'habit', id: nextHabit.id, areaLabel: 'Dnešní návyk', text: nextHabit.title, xp: nextHabit.xp });
-    }
 
-    const order = (st.blockOrder || ['hero', 'now', 'habits', 'kcal']).filter((b) => !(st.hiddenBlocks || []).includes(b));
+    const order = (st.blockOrder || ['dnesHero', 'visual', 'widgets', 'goals', 'matrix', 'now']).filter((b) => !(st.hiddenBlocks || []).includes(b));
 
     const blocksHtml = order.map((bId, idx) => {
       const ctrl = renderBlockControls(bId, idx, order.length);
 
-      if (bId === 'hero') {
-        const heroVisual = st.heroView === 'sisyfos'
-          ? renderSisyphusHeroSvg(st, activeArea) +
-            `<div class="os-sisy-grid">${st.areas.map((a) => renderMiniSisyphusCard(st, a)).join('')}</div>`
-          : renderBotanicalTreeSvg(st);
+      if (bId === 'dnesHero') {
+        return `
+          <div class="os-card os-span-12">
+            ${ctrl}
+            <div class="os-dnes-grid">
+              <div class="os-dnes-ring-box">
+                <span class="os-micro">DNES · ${czechShortDate()}</span>
+                <svg width="144" height="144" viewBox="0 0 144 144" aria-label="Dnešní skóre">
+                  <defs>
+                    <linearGradient id="osDnesGrad" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="var(--os-accent)"></stop>
+                      <stop offset="100%" stop-color="var(--os-accent-2)"></stop>
+                    </linearGradient>
+                  </defs>
+                  <circle cx="72" cy="72" r="${r}" fill="none" stroke="var(--os-border)" stroke-width="11"></circle>
+                  <circle cx="72" cy="72" r="${r}" fill="none" stroke="url(#osDnesGrad)" stroke-width="11" stroke-linecap="round"
+                    stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${dash.toFixed(1)}" transform="rotate(-90 72 72)"
+                    style="transition:stroke-dashoffset 0.65s cubic-bezier(0.22,1,0.36,1);filter:drop-shadow(0 0 10px rgba(255,138,43,0.45))"></circle>
+                  <text id="os-dnes-num" x="72" y="79" text-anchor="middle" class="os-dnes-pct">${score}%</text>
+                </svg>
+                <span class="os-meta">Živé skóre dneška</span>
+              </div>
+
+              <div style="display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+                <div class="os-card-head" style="margin-bottom:0">
+                  <div>
+                    <span class="os-micro">HLAVNÍ PRIORITY</span>
+                    <h3 class="os-h2">TOP 3 DNES</h3>
+                  </div>
+                  <span class="os-badge">${st.top3.filter((x) => x.done).length} / ${st.top3.length} hotovo</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  ${st.top3.map((item) => `
+                    <div class="os-check-row ${item.done ? 'done' : ''}" data-os-top3="${esc(item.id)}">
+                      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                        <span class="os-circle">${item.done ? '✓' : ''}</span>
+                        <div style="min-width:0">
+                          <div style="font-size:13.5px;font-weight:700;${item.done ? 'text-decoration:line-through;opacity:0.75' : ''}">${esc(item.title)}</div>
+                          <div class="os-meta">${esc(item.tag)}</div>
+                        </div>
+                      </div>
+                      <span class="os-badge">${item.done ? 'Hotovo' : 'Splnit'}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (bId === 'visual') {
+        let visualSvg = '';
+        if (st.heroView === 'radar') visualSvg = renderHexRadarSvg(st);
+        else if (st.heroView === 'strom') visualSvg = renderBotanicalTreeSvg(st);
+        else if (st.heroView === 'sisyfos') {
+          visualSvg = renderSisyphusHeroSvg(st, activeArea) +
+            `<div class="os-sisy-grid">${st.areas.map((a) => {
+              const p = data().areaProgress(a);
+              const an = data().ankiColorForPct(p);
+              return `<div class="os-mini-sisy ${st.selectedArea === a.id ? 'selected' : ''}" data-os-area="${esc(a.id)}">
+                <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800"><span>${esc(a.shortLabel || a.label)}</span><span style="color:${an.color}">${p}%</span></div>
+                <div class="os-goal-track" style="margin-top:6px"><div class="os-goal-fill" style="width:${p}%;background:${an.color}"></div></div>
+              </div>`;
+            }).join('')}</div>`;
+        } else {
+          visualSvg = renderIsometricPathSvg(st, score);
+        }
 
         return `
-          <div class="os-card">
+          <div class="os-card os-span-7">
             ${ctrl}
             <div class="os-seg" style="margin-bottom:12px">
-              <button type="button" class="os-seg-btn ${st.heroView === 'strom' ? 'active' : ''}" data-os-hero="strom">Růstový strom</button>
-              <button type="button" class="os-seg-btn ${st.heroView === 'sisyfos' ? 'active' : ''}" data-os-hero="sisyfos">Sisyfové (${st.areas.length} oblastí)</button>
+              <button type="button" class="os-seg-btn ${st.heroView === 'path3d' ? 'active' : ''}" data-os-hero="path3d">3D Cesta</button>
+              <button type="button" class="os-seg-btn ${st.heroView === 'radar' ? 'active' : ''}" data-os-hero="radar">Radar</button>
+              <button type="button" class="os-seg-btn ${st.heroView === 'strom' ? 'active' : ''}" data-os-hero="strom">Strom</button>
+              <button type="button" class="os-seg-btn ${st.heroView === 'sisyfos' ? 'active' : ''}" data-os-hero="sisyfos">Sisyfové</button>
             </div>
-            ${heroVisual}
-            <div style="margin-top:13px;padding-top:12px;border-top:1px solid var(--os-border)">
+            ${visualSvg}
+            <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--os-border)">
               <div class="os-card-head" style="margin-bottom:6px">
                 <h3 class="os-h2">${esc(activeArea.label)}</h3>
                 <span class="os-badge">${data().areaProgress(activeArea)} % · Lv.${activeArea.level}</span>
               </div>
-              ${ui.editMode ? `
-                <div class="os-row" style="margin-bottom:10px">
-                  <input class="os-input" id="os-edit-area-name" value="${esc(activeArea.label)}" style="flex:1;min-width:140px" />
-                  <button type="button" class="os-btn sm primary" data-os-action="rename-area">Uložit název</button>
-                  ${st.areas.length > 1 ? `<button type="button" class="os-btn sm danger" data-os-action="delete-area">Smazat</button>` : ''}
-                </div>
-              ` : ''}
-              <div class="os-meta" style="margin-bottom:8px">Klepnutím na dovednost posunete Anki barvu (červená → oranžová → zelená → modrá):</div>
-
-              <div class="os-meta" style="font-weight:700;margin-bottom:5px;color:var(--anki-green)">Co už umím (${umim.length})</div>
-              <div class="os-row" style="margin-bottom:10px">
-                ${umim.length ? umim.map((s) => {
+              <div class="os-meta" style="margin-bottom:6px;color:var(--anki-green);font-weight:700">Co už umím (${umim.length})</div>
+              <div class="os-row" style="margin-bottom:8px">
+                ${umim.map((s) => {
                   const lv = data().ANKI_LEVELS[s.mastery] || data().ANKI_LEVELS[2];
                   return `<button type="button" class="os-anki-chip" data-os-cycle-skill="${esc(activeArea.id)}:${esc(s.id)}"><span class="os-anki-dot os-anki-${lv.key}"></span>${esc(s.text)}</button>`;
-                }).join('') : '<span class="os-meta">Zatím nic zvládnutého.</span>'}
+                }).join('') || '<span class="os-meta">Zatím prázdné</span>'}
               </div>
-
-              <div class="os-meta" style="font-weight:700;margin-bottom:5px;color:var(--anki-orange)">Co ještě neumím / na čem pracuji (${neumim.length})</div>
-              <div class="os-row" style="margin-bottom:10px">
-                ${neumim.length ? neumim.map((s) => {
+              <div class="os-meta" style="margin-bottom:6px;color:var(--anki-orange);font-weight:700">Co ještě neumím (${neumim.length})</div>
+              <div class="os-row" style="margin-bottom:8px">
+                ${neumim.map((s) => {
                   const lv = data().ANKI_LEVELS[s.mastery] || data().ANKI_LEVELS[0];
                   return `<button type="button" class="os-anki-chip" data-os-cycle-skill="${esc(activeArea.id)}:${esc(s.id)}"><span class="os-anki-dot os-anki-${lv.key}"></span>${esc(s.text)}</button>`;
-                }).join('') : '<span class="os-meta">Vše v této oblasti je zvládnuto!</span>'}
+                }).join('') || '<span class="os-meta">Vše zvládnuto!</span>'}
               </div>
-
               <div class="os-row">
-                <input class="os-input" id="os-new-skill-txt" type="text" placeholder="Přidat dovednost nebo cíl do ${esc(activeArea.label)}..." style="flex:1;min-width:170px" />
+                <input class="os-input" id="os-new-skill-txt" type="text" placeholder="Přidat dovednost do ${esc(activeArea.label)}..." style="flex:1;min-width:150px" />
                 <button type="button" class="os-btn sm primary" data-os-action="add-skill">+ Přidat</button>
               </div>
             </div>
@@ -408,74 +739,118 @@
         `;
       }
 
-      if (bId === 'now') {
+      if (bId === 'goals') {
         return `
-          <div class="os-card">
+          <div class="os-card os-span-5">
             ${ctrl}
             <div class="os-card-head">
-              <h3 class="os-h2">Co mám teď dělat?</h3>
-              <span class="os-badge">Chytrý výběr</span>
+              <div>
+                <span class="os-micro">DLOUHODOBÝ SMĚR</span>
+                <h3 class="os-h2">CÍLE 2027</h3>
+              </div>
+              <span class="os-badge">${st.goals2027.length} cílů</span>
             </div>
-            <div style="display:flex;flex-direction:column;gap:8px">
-              ${suggestions.map((sg) => `
-                <div class="os-check-row" data-os-now-act="${sg.type}:${esc(sg.areaId || '')}:${esc(sg.id)}">
-                  <div style="display:flex;align-items:center;gap:10px;min-width:0">
-                    <span class="os-anki-dot ${sg.type === 'habit' ? 'os-anki-green' : sg.mastery === 0 ? 'os-anki-red' : 'os-anki-orange'}"></span>
-                    <div>
-                      <div style="font-size:13.5px;font-weight:700">${esc(sg.text)}</div>
-                      <div class="os-meta">${esc(sg.areaLabel)}</div>
-                    </div>
-                  </div>
-                  <span class="os-badge">Jdu na to</span>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        `;
-      }
-
-      if (bId === 'habits') {
-        return `
-          <div class="os-card">
-            ${ctrl}
-            <div class="os-card-head">
-              <h3 class="os-h2">Denní návyky</h3>
-              <span class="os-meta">${(st.doneHabits || []).length} / ${st.habits.length} hotovo</span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px">
-              ${st.habits.map((h) => {
-                const done = (st.doneHabits || []).includes(h.id);
+            <div style="display:flex;flex-direction:column;gap:9px">
+              ${st.goals2027.map((g) => {
+                const gp = Math.min(100, Math.round((g.current / Math.max(1, g.target)) * 100));
                 return `
-                  <div class="os-check-row ${done ? 'done' : ''}" data-os-habit="${esc(h.id)}">
-                    <div style="display:flex;align-items:center;gap:10px">
-                      <span class="os-circle">${done ? '✓' : ''}</span>
-                      <div>
-                        <div style="font-size:13.5px;font-weight:700">${esc(h.title)}</div>
-                        <div class="os-meta">+${h.xp} XP</div>
+                  <div class="os-goal-item">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                      <span style="font-size:13px;font-weight:700">${esc(g.title)}</span>
+                      <div class="os-row" style="gap:6px">
+                        <span class="os-meta" style="font-weight:800;color:var(--os-text)">${g.current} / ${g.target} ${esc(g.unit)}</span>
+                        <button type="button" class="os-btn sm primary" data-os-goal-step="${esc(g.id)}">+${g.step}</button>
                       </div>
                     </div>
-                    ${ui.editMode ? `<button type="button" class="os-btn sm danger" data-os-del-habit="${esc(h.id)}">×</button>` : `<span class="os-meta">${done ? 'Hotovo' : 'Splnit'}</span>`}
+                    <div class="os-goal-track"><div class="os-goal-fill" style="width:${gp}%"></div></div>
                   </div>
                 `;
               }).join('')}
             </div>
-            <div class="os-row">
-              <input class="os-input" id="os-new-habit-txt" type="text" placeholder="Přidat vlastní denní návyk..." style="flex:1;min-width:160px" />
-              <button type="button" class="os-btn sm" data-os-action="add-habit">+ Přidat</button>
+            ${ui.editMode ? `
+              <div class="os-row" style="margin-top:10px">
+                <input class="os-input" id="os-new-goal-txt" type="text" placeholder="Nový cíl 2027..." style="flex:1;min-width:140px" />
+                <button type="button" class="os-btn sm primary" data-os-action="add-goal">+ Cíl</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      if (bId === 'widgets') {
+        return `
+          <div class="os-span-12">
+            ${ctrl}
+            ${renderWidgetsBlock(st)}
+          </div>
+        `;
+      }
+
+      if (bId === 'matrix') {
+        const dayNames = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+        return `
+          <div class="os-card os-span-7">
+            ${ctrl}
+            <div class="os-card-head">
+              <div>
+                <span class="os-micro">TÝDENNÍ KONZISTENCE</span>
+                <h3 class="os-h2">MATICE NÁVYKŮ &amp; HEATMAPA 2027</h3>
+              </div>
+              <span class="os-badge">Klepněte na tečku</span>
+            </div>
+            <table class="os-matrix-table">
+              <thead>
+                <tr>
+                  <th>Návyk</th>
+                  ${dayNames.map((d) => `<th>${d}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${st.habits.map((h) => `
+                  <tr>
+                    <td>${esc(h.title)}</td>
+                    ${(h.days || [0,0,0,0,0,0,0]).map((val, di) => `
+                      <td><button type="button" class="os-dot-btn ${val ? 'on' : ''}" data-os-dot="${esc(h.id)}:${di}" aria-label="${esc(h.title)} ${dayNames[di]}"></button></td>
+                    `).join('')}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--os-border)">
+              <div class="os-card-head" style="margin-bottom:8px">
+                <span class="os-micro">ROČNÍ HEATMAPA 2027 (DNEŠEK REAGUJE ŽIVĚ)</span>
+                <span class="os-meta">${score} % dnes</span>
+              </div>
+              ${renderHeatmap2027(score)}
             </div>
           </div>
         `;
       }
 
       return `
-        <div class="os-card" data-os-nav-app="kalorie" style="cursor:pointer">
+        <div class="os-card os-span-5">
           ${ctrl}
-          <div class="os-card-head" style="margin-bottom:4px">
-            <h3 class="os-h2">Kalorie a Fitko (živě)</h3>
-            <span class="os-badge">Otevřít deník →</span>
+          <div class="os-card-head">
+            <div>
+              <span class="os-micro">DALŠÍ KROK</span>
+              <h3 class="os-h2">CO MÁM TEĎ DĚLAT?</h3>
+            </div>
+            <span class="os-badge">Anki priorita</span>
           </div>
-          <div style="font-size:21px;font-weight:800;margin-bottom:3px">${kcal.kcal} kcal · ${kcal.protein} g bílkovin</div>
-          <div class="os-meta">Klepnutím otevřete kompletní jídelní deník a zásoby kcal-app</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${suggestions.map((sg) => `
+              <div class="os-check-row" data-os-now-act="skill:${esc(sg.areaId)}:${esc(sg.id)}">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                  <span class="os-anki-dot ${sg.mastery === 0 ? 'os-anki-red' : 'os-anki-orange'}"></span>
+                  <div>
+                    <div style="font-size:13px;font-weight:700">${esc(sg.text)}</div>
+                    <div class="os-meta">${esc(sg.areaLabel)}</div>
+                  </div>
+                </div>
+                <span class="os-badge">Posunout</span>
+              </div>
+            `).join('')}
+          </div>
         </div>
       `;
     }).join('');
@@ -483,15 +858,13 @@
     const containerCls = st.layout === 'bento' ? 'os-blocks-bento' : 'os-stack';
     return `
       ${renderEditStudioPanel(st)}
-      <div class="${containerCls} os-view-enter">${blocksHtml}</div>
+      <div class="${containerCls}">${blocksHtml}</div>
     `;
   }
 
   function renderEnergySection(st) {
     const e = st.energy == null ? 65 : st.energy;
     const label = e <= 35 ? 'Režim šetření (Low Power)' : e <= 75 ? 'Běžný den' : 'Deep Focus';
-    const fillCol = e <= 35 ? '#a78bfa' : e <= 75 ? '#10b981' : '#38bdf8';
-
     const today = st.planner.filter((t) => {
       if (t.fixed) return true;
       const ov = st.manualMove && st.manualMove[t.id];
@@ -502,7 +875,7 @@
     const tomorrow = st.planner.filter((t) => !today.some((x) => x.id === t.id));
 
     return `
-      <div class="os-stack os-view-enter">
+      <div class="os-stack">
         <div class="os-card">
           <div class="os-card-head">
             <div>
@@ -516,58 +889,38 @@
             </div>
           </div>
           <div class="os-energy-capsule">
-            <div class="os-energy-fill" style="width:${e}%;background:linear-gradient(90deg, ${fillCol}, var(--os-accent))"></div>
+            <div class="os-energy-fill" style="width:${e}%;background:linear-gradient(90deg, var(--os-accent), var(--os-accent-2))"></div>
             <input class="os-energy-range" id="os-energy-slider" type="range" min="0" max="100" step="5" value="${e}" aria-label="Posuvník energie" />
           </div>
           <div class="os-row" style="justify-content:space-between">
-            <span class="os-meta">Přejeďte prstem po kapsli nebo klepněte na předvolbu</span>
+            <span class="os-meta">Tažením upravte dnešní kapacitu</span>
             <label class="os-btn sm" style="cursor:pointer">
               Import .ics kalendáře
               <input id="os-ics-input" type="file" accept=".ics,text/calendar" hidden />
             </label>
           </div>
         </div>
-
         <div class="os-grid-equal">
           <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Dnes v plánu (${today.length})</h3>
-            </div>
+            <div class="os-card-head"><h3 class="os-h2">Dnes v plánu (${today.length})</h3></div>
             <div style="display:flex;flex-direction:column;gap:8px">
               ${today.map((t) => {
                 const done = (st.donePlanner || []).includes(t.id);
-                return `
-                  <div class="os-check-row ${done ? 'done' : ''}">
-                    <div style="display:flex;align-items:center;gap:10px;flex:1" data-os-plan-done="${esc(t.id)}">
-                      <span class="os-circle">${done ? '✓' : ''}</span>
-                      <div>
-                        <div style="font-size:13.5px;font-weight:700">${t.time ? esc(t.time) + ' · ' : ''}${esc(t.title)}</div>
-                        <div class="os-meta">${t.fixed ? 'Pevný termín' : esc(t.duration || '30 min')}</div>
-                      </div>
-                    </div>
-                    ${!t.fixed ? `<button type="button" class="os-btn sm" data-os-move="${esc(t.id)}:tomorrow" aria-label="Odložit">→</button>` : '<span class="os-badge">Pevné</span>'}
+                return `<div class="os-check-row ${done ? 'done' : ''}">
+                  <div style="display:flex;align-items:center;gap:10px;flex:1" data-os-plan-done="${esc(t.id)}">
+                    <span class="os-circle">${done ? '✓' : ''}</span>
+                    <div><div style="font-size:13.5px;font-weight:700">${t.time ? esc(t.time) + ' · ' : ''}${esc(t.title)}</div><div class="os-meta">${esc(t.duration)}</div></div>
                   </div>
-                `;
+                  ${!t.fixed ? `<button type="button" class="os-btn sm" data-os-move="${esc(t.id)}:tomorrow">→</button>` : '<span class="os-badge">Pevné</span>'}
+                </div>`;
               }).join('')}
             </div>
           </div>
-
           <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Odloženo na zítřek (${tomorrow.length})</h3>
-            </div>
-            ${tomorrow.length === 0
-              ? '<p class="os-p">Při aktuální energii stíháte celý plán. Stáhněte kapsli pod 50 % pro úsporný režim.</p>'
-              : `<div style="display:flex;flex-direction:column;gap:8px">${tomorrow.map((t) => `
-                  <div class="os-check-row" style="opacity:0.84">
-                    <div>
-                      <div style="font-size:13.5px;font-weight:700">${esc(t.title)}</div>
-                      <div class="os-meta">Min. energie ${t.minEnergy} %</div>
-                    </div>
-                    <button type="button" class="os-btn sm" data-os-move="${esc(t.id)}:today">← Dnes</button>
-                  </div>
-                `).join('')}</div>`
-            }
+            <div class="os-card-head"><h3 class="os-h2">Odloženo na zítřek (${tomorrow.length})</h3></div>
+            ${tomorrow.length === 0 ? '<p class="os-meta">Při aktuální energii stíháte celý plán.</p>' : `<div style="display:flex;flex-direction:column;gap:8px">${tomorrow.map((t) => `
+              <div class="os-check-row"><div><div style="font-size:13.5px;font-weight:700">${esc(t.title)}</div><div class="os-meta">Min. energie ${t.minEnergy} %</div></div><button type="button" class="os-btn sm" data-os-move="${esc(t.id)}:today">← Dnes</button></div>
+            `).join('')}</div>`}
           </div>
         </div>
       </div>
@@ -578,87 +931,60 @@
     const cardsDone = st.anatomyCardsDone || 0;
     const pct = Math.min(100, Math.round((cardsDone / 1658) * 100));
     const pages = data().EXISTING_PAGES.filter((p) => ui.catalogFilter === 'Vše' || p.cat === ui.catalogFilter);
-
     return `
-      <div class="os-stack os-view-enter">
-        <div class="os-grid-2">
-          <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Anatomie a zkoušky</h3>
-              <span class="os-badge">${cardsDone} / 1 658 karet (${pct} %)</span>
-            </div>
-            <div class="os-row" style="margin-bottom:12px">
-              <button type="button" class="os-btn sm primary" data-os-anat="50">+50 karet Anki</button>
-              <button type="button" class="os-btn sm" data-os-anat="100">+100 karet</button>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:8px">
-              ${data().EXAM_SCHEDULE.map((ex) => {
-                const done = (st.doneExams || []).includes(ex.id);
-                return `
-                  <div class="os-check-row ${done ? 'done' : ''}" data-os-exam="${esc(ex.id)}">
-                    <div style="display:flex;align-items:center;gap:10px">
-                      <span class="os-circle">${done ? '✓' : ''}</span>
-                      <div>
-                        <div style="font-size:13.5px;font-weight:700">${esc(ex.date)} · ${esc(ex.title)}</div>
-                      </div>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
+      <div class="os-grid-equal">
+        <div class="os-card">
+          <div class="os-card-head">
+            <h3 class="os-h2">Anatomie a zkoušky</h3>
+            <span class="os-badge">${cardsDone} / 1 658 (${pct} %)</span>
           </div>
-
-          <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Testy a kvízy (Pages bez Studovny)</h3>
-            </div>
-            <div class="os-seg" style="margin-bottom:10px">
-              ${['Vše', 'Kvízy', 'Anatomie', 'Plán'].map((c) => `
-                <button type="button" class="os-seg-btn ${ui.catalogFilter === c ? 'active' : ''}" data-os-cat="${c}">${c}</button>
-              `).join('')}
-            </div>
-            <div style="display:flex;flex-direction:column;gap:7px">
-              ${pages.map((p) => `
-                <a class="os-check-row" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">
-                  <span style="font-size:13.5px;font-weight:600">${esc(p.title)}</span>
-                  <span class="os-badge">${esc(p.cat)}</span>
-                </a>
-              `).join('')}
-            </div>
+          <div class="os-row" style="margin-bottom:10px">
+            <button type="button" class="os-btn sm primary" data-os-anat="50">+50 karet Anki</button>
+            <button type="button" class="os-btn sm" data-os-anat="100">+100 karet</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${data().EXAM_SCHEDULE.map((ex) => {
+              const done = (st.doneExams || []).includes(ex.id);
+              return `<div class="os-check-row ${done ? 'done' : ''}" data-os-exam="${esc(ex.id)}">
+                <div style="display:flex;align-items:center;gap:10px"><span class="os-circle">${done ? '✓' : ''}</span><div style="font-size:13px;font-weight:700">${esc(ex.date)} · ${esc(ex.title)}</div></div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="os-card">
+          <div class="os-card-head"><h3 class="os-h2">Testy a kvízy (14 Pages bez Studovny)</h3></div>
+          <div class="os-seg" style="margin-bottom:10px">
+            ${['Vše', 'Kvízy', 'Anatomie', 'Plán'].map((c) => `<button type="button" class="os-seg-btn ${ui.catalogFilter === c ? 'active' : ''}" data-os-cat="${c}">${c}</button>`).join('')}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:7px">
+            ${pages.map((p) => `<a class="os-check-row" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span style="font-size:13px;font-weight:600">${esc(p.title)}</span><span class="os-badge">${esc(p.cat)}</span></a>`).join('')}
           </div>
         </div>
       </div>
     `;
   }
 
-  function renderObsidianSection(st) {
+  function renderObsidianSection() {
     const md = data().buildTreeObsidianMarkdown();
     return `
-      <div class="os-stack os-view-enter">
-        <div class="os-grid-2">
-          <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Export do Obsidianu (Co umím / Co neumím)</h3>
-              <div class="os-row">
-                <button type="button" class="os-btn sm primary" data-os-action="copy-tree-md">Kopírovat</button>
-                <button type="button" class="os-btn sm" data-os-action="dl-tree-md">Stáhnout .md</button>
-              </div>
+      <div class="os-grid-equal">
+        <div class="os-card">
+          <div class="os-card-head">
+            <h3 class="os-h2">Export do Obsidianu (Co umím / Co neumím)</h3>
+            <div class="os-row">
+              <button type="button" class="os-btn sm primary" data-os-action="copy-tree-md">Kopírovat</button>
+              <button type="button" class="os-btn sm" data-os-action="dl-tree-md">Stáhnout .md</button>
             </div>
-            <p class="os-p">Automaticky vygenerovaný Markdown se všemi větvemi vašeho stromu, jejich Anki procenty a seznamy umim / neumim pro vault Prokop na iCloudu.</p>
-            <pre class="os-code" id="os-tree-md">${esc(md)}</pre>
           </div>
-
-          <div class="os-card">
-            <div class="os-card-head">
-              <h3 class="os-h2">Načíst zpět z Obsidianu do stromu</h3>
-            </div>
-            <p class="os-p">Vložte upravený Markdown z Obsidianu (řádky - umim: a - neumim:) a strom okamžitě přebarví uzly podle vašeho aktuálního stavu.</p>
-            <textarea class="os-textarea" id="os-import-md" rows="6" placeholder="## Anatomie a FBMI
-- umim: Klouby HK a DK; Lebka a svaly DK
+          <pre class="os-code" id="os-tree-md">${esc(md)}</pre>
+        </div>
+        <div class="os-card">
+          <div class="os-card-head"><h3 class="os-h2">Načíst zpět z Obsidianu</h3></div>
+          <textarea class="os-textarea" id="os-import-md" rows="7" placeholder="## Anatomie a FBMI
+- umim: Klouby HK a DK
 - neumim: Canalis inguinalis"></textarea>
-            <div class="os-row" style="margin-top:10px">
-              <button type="button" class="os-btn primary" data-os-action="import-tree-md">Synchronizovat do stromu</button>
-            </div>
+          <div class="os-row" style="margin-top:10px">
+            <button type="button" class="os-btn primary" data-os-action="import-tree-md">Synchronizovat do stromu</button>
           </div>
         </div>
       </div>
@@ -673,9 +999,8 @@
           <div style="font-size:17px;font-weight:800">Prokop OS 2027</div>
           <button type="button" class="os-icon-btn" data-os-action="close-drawer" aria-label="Zavřít menu">×</button>
         </div>
-
         <div class="os-drawer-group">Přehled</div>
-        <button type="button" class="os-drawer-item ${st.section === 'home' ? 'active' : ''}" data-os-sec="home"><span>Hlavní přehled (Strom a Sisyfos)</span></button>
+        <button type="button" class="os-drawer-item ${st.section === 'home' ? 'active' : ''}" data-os-sec="home"><span>Hlavní přehled 2027</span></button>
         <button type="button" class="os-drawer-item ${st.section === 'dnes' ? 'active' : ''}" data-os-sec="dnes"><span>Dnes (Energy Mode + .ics)</span></button>
 
         <div class="os-drawer-group">Výživa a tělo (kcal-app)</div>
@@ -686,24 +1011,30 @@
 
         <div class="os-drawer-group">Studium a znalosti</div>
         <button type="button" class="os-drawer-item" data-os-action="toggle-study-menu"><span>Studium</span><span>${ui.openStudyMenu ? '▾' : '▸'}</span></button>
-        ${ui.openStudyMenu ? `
-          <div class="os-drawer-sub">
-            <button type="button" class="os-drawer-item ${st.section === 'studium' ? 'active' : ''}" data-os-sec="studium"><span>Anatomie, Anki a zkoušky</span></button>
-            <button type="button" class="os-drawer-item" data-os-sec="studium"><span>Testy a kvízy (14 Pages)</span></button>
-          </div>
-        ` : ''}
+        ${ui.openStudyMenu ? `<div class="os-drawer-sub"><button type="button" class="os-drawer-item ${st.section === 'studium' ? 'active' : ''}" data-os-sec="studium"><span>Anatomie, Anki a 14 Pages</span></button></div>` : ''}
 
         <button type="button" class="os-drawer-item" data-os-action="toggle-obs-menu"><span>Obsidian Bridge</span><span>${ui.openObsMenu ? '▾' : '▸'}</span></button>
-        ${ui.openObsMenu ? `
-          <div class="os-drawer-sub">
-            <button type="button" class="os-drawer-item ${st.section === 'obsidian' ? 'active' : ''}" data-os-sec="obsidian"><span>Sync Co umím / Co neumím</span></button>
-          </div>
-        ` : ''}
+        ${ui.openObsMenu ? `<div class="os-drawer-sub"><button type="button" class="os-drawer-item ${st.section === 'obsidian' ? 'active' : ''}" data-os-sec="obsidian"><span>Sync Co umím / Co neumím</span></button></div>` : ''}
 
         <div class="os-drawer-group">Vzhled a úpravy</div>
-        <button type="button" class="os-drawer-item" data-os-action="toggle-edit-from-drawer"><span>${ui.editMode ? 'Ukončit editační mód' : 'Otevřít editační mód'}</span></button>
+        <button type="button" class="os-drawer-item" data-os-action="toggle-edit-from-drawer"><span>${ui.editMode ? 'Ukončit editační studio' : 'Otevřít editační studio'}</span></button>
       </aside>
     `;
+  }
+
+  function animateScoreNumber(fromVal, toVal) {
+    const el = document.getElementById('os-dnes-num');
+    if (!el || fromVal === toVal) return;
+    const start = performance.now();
+    const dur = 420;
+    function step(now) {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = Math.round(fromVal + (toVal - fromVal) * eased);
+      el.textContent = cur + '%';
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
   }
 
   function render() {
@@ -713,12 +1044,12 @@
     const prevScroll = scroller ? scroller.scrollTop : 0;
 
     const st = data().state;
-    const pct = dailyPct();
+    const score = data().computeTodayScore(st);
+    const prevScore = ui.lastScore == null ? score : ui.lastScore;
+    ui.lastScore = score;
 
-    el.classList.remove('os-theme-paper', 'os-theme-ocean', 'os-theme-gold', 'os-layout-compact');
-    if (st.theme === 'paper') el.classList.add('os-theme-paper');
-    else if (st.theme === 'ocean') el.classList.add('os-theme-ocean');
-    else if (st.theme === 'gold') el.classList.add('os-theme-gold');
+    el.classList.remove('os-theme-aurora', 'os-theme-mission', 'os-theme-paper', 'os-theme-ocean', 'os-layout-compact');
+    el.classList.add('os-theme-' + (st.theme || 'aurora'));
     if (st.layout === 'compact') el.classList.add('os-layout-compact');
 
     const titles = {
@@ -731,16 +1062,17 @@
     let content = '';
     if (st.section === 'dnes') content = renderEnergySection(st);
     else if (st.section === 'studium') content = renderStudySection(st);
-    else if (st.section === 'obsidian') content = renderObsidianSection(st);
+    else if (st.section === 'obsidian') content = renderObsidianSection();
     else content = renderHomeSection(st);
 
     el.innerHTML = `
+      ${renderAlpineBackdrop()}
       ${renderDrawer(st)}
       <div class="os-wrap">
         <header class="os-topbar">
           <button type="button" class="os-icon-btn" data-os-action="open-drawer" aria-label="Otevřít menu">☰ Menu</button>
           <div class="os-top-center">
-            ${renderRingMini(pct)}
+            ${renderRingMini(score)}
             <div>
               <div class="os-top-title">${titles[st.section] || 'Přehled 2027'}</div>
               <div class="os-top-sub">${st.xp || 0} XP dnes</div>
@@ -754,6 +1086,7 @@
 
     bindEvents(el);
     if (scroller) scroller.scrollTop = prevScroll;
+    if (prevScore !== score) animateScoreNumber(prevScore, score);
   }
 
   function bindEvents(el) {
@@ -779,6 +1112,74 @@
       });
     });
 
+    el.querySelectorAll('[data-os-top3]').forEach((n) => {
+      n.addEventListener('click', (ev) => {
+        const item = st.top3.find((x) => x.id === n.dataset.osTop3);
+        if (!item) return;
+        item.done = !item.done;
+        if (item.done) award(20, 'Splněno: ' + item.title, ev);
+        else data().save();
+        render();
+      });
+    });
+
+    el.querySelectorAll('[data-os-water]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        const delta = Number(b.dataset.osWater);
+        st.water = Math.max(0, Math.min(16, (st.water || 0) + delta));
+        if (delta > 0) award(5, 'Voda: ' + st.water + ' / ' + st.waterGoal, ev);
+        else data().save();
+        render();
+      });
+    });
+
+    el.querySelectorAll('[data-os-sleep]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const delta = Number(b.dataset.osSleep);
+        st.sleepHours = Math.max(3, Math.min(12, Math.round(((st.sleepHours || 7.5) + delta) * 2) / 2));
+        if (Array.isArray(st.sleepHistory) && st.sleepHistory.length) {
+          st.sleepHistory[st.sleepHistory.length - 1] = st.sleepHours;
+        }
+        data().save();
+        render();
+      });
+    });
+
+    el.querySelectorAll('[data-os-read]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        const add = Number(b.dataset.osRead);
+        st.readingMin = Math.min(240, (st.readingMin || 0) + add);
+        if (Array.isArray(st.readingHistory) && st.readingHistory.length) {
+          st.readingHistory[st.readingHistory.length - 1] = st.readingMin;
+        }
+        award(10, '+' + add + ' min čtení / studia', ev);
+        render();
+      });
+    });
+
+    el.querySelectorAll('[data-os-goal-step]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        const g = st.goals2027.find((x) => x.id === b.dataset.osGoalStep);
+        if (!g) return;
+        g.current = Math.min(g.target, g.current + g.step);
+        award(15, g.title + ': ' + g.current + ' / ' + g.target + ' ' + g.unit, ev);
+        render();
+      });
+    });
+
+    el.querySelectorAll('[data-os-dot]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        const [hId, dayIdx] = b.dataset.osDot.split(':');
+        const h = st.habits.find((x) => x.id === hId);
+        if (!h || !h.days) return;
+        const i = Number(dayIdx);
+        h.days[i] = h.days[i] ? 0 : 1;
+        if (h.days[i]) award(10, h.title + ' splněno', ev);
+        else data().save();
+        render();
+      });
+    });
+
     el.querySelectorAll('[data-os-hero]').forEach((b) => {
       b.addEventListener('click', () => {
         st.heroView = b.dataset.osHero;
@@ -799,62 +1200,24 @@
       b.addEventListener('click', (ev) => {
         const [aId, sId] = b.dataset.osCycleSkill.split(':');
         const area = st.areas.find((a) => a.id === aId);
-        if (!area) return;
-        const sk = area.skills.find((s) => s.id === sId);
+        const sk = area && area.skills.find((s) => s.id === sId);
         if (!sk) return;
         sk.mastery = ((Number(sk.mastery) || 0) + 1) % 4;
-        const lv = data().ANKI_LEVELS[sk.mastery];
-        award(10, sk.text + ': ' + lv.label, ev);
+        award(10, sk.text + ': ' + data().ANKI_LEVELS[sk.mastery].label, ev);
         render();
       });
     });
 
     el.querySelectorAll('[data-os-now-act]').forEach((n) => {
       n.addEventListener('click', (ev) => {
-        const [type, aId, id] = n.dataset.osNowAct.split(':');
-        if (type === 'skill') {
-          const area = st.areas.find((a) => a.id === aId);
-          const sk = area && area.skills.find((s) => s.id === id);
-          if (sk) {
-            sk.mastery = Math.min(3, (Number(sk.mastery) || 0) + 1);
-            award(15, 'Posunuto: ' + sk.text, ev);
-          }
-        } else if (type === 'habit') {
-          st.doneHabits = st.doneHabits || [];
-          if (!st.doneHabits.includes(id)) {
-            st.doneHabits.push(id);
-            award(20, 'Návyk splněn', ev);
-          }
+        const [, aId, id] = n.dataset.osNowAct.split(':');
+        const area = st.areas.find((a) => a.id === aId);
+        const sk = area && area.skills.find((s) => s.id === id);
+        if (sk) {
+          sk.mastery = Math.min(3, (Number(sk.mastery) || 0) + 1);
+          award(15, 'Posunuto: ' + sk.text, ev);
+          render();
         }
-        render();
-      });
-    });
-
-    el.querySelectorAll('[data-os-habit]').forEach((n) => {
-      n.addEventListener('click', (ev) => {
-        if (ev.target && ev.target.closest('[data-os-del-habit]')) return;
-        const id = n.dataset.osHabit;
-        const h = st.habits.find((x) => x.id === id);
-        if (!h) return;
-        st.doneHabits = st.doneHabits || [];
-        if (st.doneHabits.includes(id)) {
-          st.doneHabits = st.doneHabits.filter((x) => x !== id);
-          st.xp = Math.max(0, (st.xp || 0) - h.xp);
-          data().save();
-        } else {
-          st.doneHabits.push(id);
-          award(h.xp, 'Splněno: ' + h.title, ev);
-        }
-        render();
-      });
-    });
-
-    el.querySelectorAll('[data-os-del-habit]').forEach((b) => {
-      b.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        st.habits = st.habits.filter((h) => h.id !== b.dataset.osDelHabit);
-        data().save();
-        render();
       });
     });
 
@@ -862,7 +1225,7 @@
       b.addEventListener('click', () => {
         st.theme = b.dataset.osSetTheme;
         data().save();
-        showIsland('Téma změněno');
+        showIsland('Téma aktivováno');
         render();
       });
     });
@@ -878,13 +1241,11 @@
     el.querySelectorAll('[data-os-move-block]').forEach((b) => {
       b.addEventListener('click', () => {
         const [id, dir] = b.dataset.osMoveBlock.split(':');
-        const arr = (st.blockOrder || ['hero', 'now', 'habits', 'kcal']).slice();
+        const arr = (st.blockOrder || []).slice();
         const i = arr.indexOf(id);
         const j = dir === 'up' ? i - 1 : i + 1;
         if (i >= 0 && j >= 0 && j < arr.length) {
-          const tmp = arr[i];
-          arr[i] = arr[j];
-          arr[j] = tmp;
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
           st.blockOrder = arr;
           data().save();
           render();
@@ -909,21 +1270,11 @@
     });
 
     el.querySelectorAll('[data-os-energy]').forEach((b) => {
-      b.addEventListener('click', () => {
-        st.energy = Number(b.dataset.osEnergy);
-        data().save();
-        render();
-      });
+      b.addEventListener('click', () => { st.energy = Number(b.dataset.osEnergy); data().save(); render(); });
     });
 
     const slider = el.querySelector('#os-energy-slider');
-    if (slider) {
-      slider.addEventListener('input', (e) => {
-        st.energy = Number(e.target.value);
-        data().save();
-        render();
-      });
-    }
+    if (slider) slider.addEventListener('input', (e) => { st.energy = Number(e.target.value); data().save(); render(); });
 
     const icsInput = el.querySelector('#os-ics-input');
     if (icsInput) {
@@ -950,13 +1301,9 @@
       n.addEventListener('click', (ev) => {
         const id = n.dataset.osPlanDone;
         st.donePlanner = st.donePlanner || [];
-        if (st.donePlanner.includes(id)) {
-          st.donePlanner = st.donePlanner.filter((x) => x !== id);
-          data().save();
-        } else {
-          st.donePlanner.push(id);
-          award(15, 'Úkol splněn', ev);
-        }
+        if (st.donePlanner.includes(id)) st.donePlanner = st.donePlanner.filter((x) => x !== id);
+        else { st.donePlanner.push(id); award(15, 'Úkol splněn', ev); }
+        data().save();
         render();
       });
     });
@@ -985,17 +1332,14 @@
         const id = n.dataset.osExam;
         st.doneExams = st.doneExams || [];
         if (st.doneExams.includes(id)) st.doneExams = st.doneExams.filter((x) => x !== id);
-        else { st.doneExams.push(id); award(15, 'Zkouškový blok odškrtnut', ev); }
+        else { st.doneExams.push(id); award(15, 'Zkouška odškrtnuta', ev); }
         data().save();
         render();
       });
     });
 
     el.querySelectorAll('[data-os-cat]').forEach((b) => {
-      b.addEventListener('click', () => {
-        ui.catalogFilter = b.dataset.osCat;
-        render();
-      });
+      b.addEventListener('click', () => { ui.catalogFilter = b.dataset.osCat; render(); });
     });
 
     el.querySelectorAll('[data-os-action]').forEach((b) => {
@@ -1015,35 +1359,23 @@
           area.skills.push({ id: 'sk-' + Date.now(), text: txt, mastery: 0 });
           award(10, 'Přidáno do ' + area.label, ev);
           render();
-        } else if (act === 'add-habit') {
-          const inp = el.querySelector('#os-new-habit-txt');
+        } else if (act === 'add-goal') {
+          const inp = el.querySelector('#os-new-goal-txt');
           const txt = (inp && inp.value || '').trim();
           if (!txt) return;
-          st.habits.push({ id: 'hb-' + Date.now(), title: txt, areaId: st.selectedArea, xp: 15 });
+          st.goals2027.push({ id: 'g-' + Date.now(), title: txt, current: 0, target: 100, unit: '%', step: 10 });
           data().save();
-          showIsland('Návyk přidán');
+          showIsland('Cíl přidán');
           render();
         } else if (act === 'add-area') {
           const inp = el.querySelector('#os-new-area-name');
           const txt = (inp && inp.value || '').trim();
           if (!txt) return;
           const id = 'area-' + Date.now();
-          st.areas.push({ id, label: txt, level: 1, nextGoal: 'První milník', skills: [{ id: 's-' + Date.now(), text: 'První krok v ' + txt, mastery: 0 }] });
+          st.areas.push({ id, shortLabel: txt.slice(0, 11), label: txt, level: 1, nextGoal: 'První krok', skills: [{ id: 's-' + Date.now(), text: 'Začít: ' + txt, mastery: 0 }] });
           st.selectedArea = id;
           data().save();
-          showIsland('Nová oblast ' + txt + ' přidána');
-          render();
-        } else if (act === 'rename-area') {
-          const inp = el.querySelector('#os-edit-area-name');
-          const txt = (inp && inp.value || '').trim();
-          const area = st.areas.find((a) => a.id === st.selectedArea);
-          if (txt && area) { area.label = txt; data().save(); showIsland('Oblast přejmenována'); render(); }
-        } else if (act === 'delete-area') {
-          if (st.areas.length <= 1) return;
-          st.areas = st.areas.filter((a) => a.id !== st.selectedArea);
-          st.selectedArea = st.areas[0].id;
-          data().save();
-          showIsland('Oblast smazána');
+          showIsland('Nová oblast přidána');
           render();
         } else if (act === 'copy-tree-md') {
           const pre = el.querySelector('#os-tree-md');
@@ -1053,24 +1385,17 @@
           if (!pre) return;
           const blob = new Blob([pre.textContent || ''], { type: 'text/markdown;charset=utf-8' });
           const u = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = u;
-          a.download = 'rustovy-strom-2027.md';
-          a.click();
+          const a = document.createElement('a'); a.href = u; a.download = 'rustovy-strom-2027.md'; a.click();
           setTimeout(() => URL.revokeObjectURL(u), 1000);
-          showIsland('Soubor .md stažen');
         } else if (act === 'import-tree-md') {
           const ta = el.querySelector('#os-import-md');
           const cnt = data().importTreeMarkdown(ta ? ta.value : '');
-          showIsland(cnt > 0 ? 'Synchronizováno ' + cnt + ' položek do stromu' : 'Nebyl nalezen žádný řádek - umim: / - neumim:');
+          showIsland(cnt > 0 ? 'Synchronizováno ' + cnt + ' položek' : 'Nebyl nalezen řádek - umim: / - neumim:');
           render();
         } else if (act === 'export-json') {
           const blob = new Blob([JSON.stringify(st, null, 2)], { type: 'application/json' });
           const u = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = u;
-          a.download = 'prokop-os2027-zaloha.json';
-          a.click();
+          const a = document.createElement('a'); a.href = u; a.download = 'prokop-os2027-zaloha.json'; a.click();
           setTimeout(() => URL.revokeObjectURL(u), 1000);
           showIsland('Záloha JSON stažena');
         } else if (act === 'reset-all') {
@@ -1085,9 +1410,7 @@
   function open(route) {
     const st = data().state;
     const sub = String(route || '').split('/')[1];
-    if (sub && ['home', 'dnes', 'studium', 'obsidian'].includes(sub)) {
-      st.section = sub;
-    }
+    if (sub && ['home', 'dnes', 'studium', 'obsidian'].includes(sub)) st.section = sub;
     render();
     void data().loadCloud().then((changed) => { if (changed) render(); });
   }
