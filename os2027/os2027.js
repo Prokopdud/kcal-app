@@ -15,6 +15,12 @@
     showPaused: false,
     editingHabitId: null,
     reviewDraft: null,
+    eveningOpen: false,
+    reviewTab: 'dnes', // dnes | tyden | historie | wrapped
+    historySearch: '',
+    historyFilter: 'all', // all | energy7 | stress6 | train | anki | weed
+    wrappedMonth: new Date().toISOString().slice(0, 7),
+    pwaActionHandled: false,
   };
 
   function esc(str) {
@@ -479,28 +485,30 @@
           </div>
         </div>
 
-        <!-- SPANEK -->
+        <!-- SPANEK + SPANKOVY DLUH (#5) -->
         <div class="os-mini-widget">
           <div class="os-card-head" style="margin-bottom:0">
             <span class="os-micro">SPÁNEK</span>
-            <span class="os-meta">7 dní</span>
+            <span class="os-badge">${(() => { const sd = ics().computeSleepDebt(sleepHist, st.sleepGoal || 8, st.wakeTime || '07:00'); return (sd.debtHours >= 0 ? '+' : '') + fmtCzechDecimal(sd.debtHours) + ' h'; })()}</span>
           </div>
           <div class="os-big-num">${fmtCzechDecimal(st.sleepHours || 7.5)} h</div>
-          <svg viewBox="0 0 130 54" width="100%" height="50" aria-label="Graf spánku">${sleepBars}</svg>
+          <svg viewBox="0 0 130 48" width="100%" height="44" aria-label="Graf spánku">${sleepBars}</svg>
+          <div class="os-meta">Usnout do <strong>${ics().computeSleepDebt(sleepHist, st.sleepGoal || 8, st.wakeTime || '07:00').recommendedBedtime}</strong> (budík ${esc(st.wakeTime || '07:00')})</div>
           <div class="os-row" style="gap:5px">
             <button type="button" class="os-btn sm" data-os-sleep="-0.5">−0,5 h</button>
             <button type="button" class="os-btn sm primary" data-os-sleep="0.5">+0,5 h</button>
           </div>
         </div>
 
-        <!-- VAHA & KALORIE (zive z kcal-app) -->
+        <!-- VAHA & KALORIE + AUTO-PROPOJENI FITKA (#12) -->
         <div class="os-mini-widget">
           <div class="os-card-head" style="margin-bottom:0">
             <span class="os-micro">VÁHA &amp; KCAL</span>
             <span class="os-meta">${fmtCzechDecimal(latestW)} kg</span>
           </div>
           <div class="os-big-num">${kcal} <span style="font-size:12px;font-weight:700;color:var(--os-muted)">kcal</span></div>
-          <svg viewBox="0 0 124 50" width="100%" height="44" aria-label="Trend váhy">
+          ${hasGymWorkoutToday(st) ? '<span class="os-training-pill">Tréninkový den: cíl bílkovin a kcal</span>' : ''}
+          <svg viewBox="0 0 124 44" width="100%" height="38" aria-label="Trend váhy">
             <polyline points="${wPts}" fill="none" stroke="var(--os-accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></polyline>
           </svg>
           <div class="os-row" style="justify-content:space-between">
@@ -548,6 +556,179 @@
     return `<div class="os-heatmap">${cells.join('')}</div>`;
   }
 
+
+
+  function hasGymWorkoutToday(st) {
+    const today = todayIsoLocal();
+    if (st && st.dailyReviews && st.dailyReviews[today] && Number(st.dailyReviews[today].trenink) === 1) return true;
+    try {
+      const gd = root.GymData;
+      if (gd && typeof gd.sessionsOn === 'function') {
+        const list = gd.sessionsOn(today);
+        if (Array.isArray(list) && list.length > 0) return true;
+      }
+      if (gd && gd.state && Array.isArray(gd.state.sessions)) {
+        if (gd.state.sessions.some((s) => String(s.started_at || '').slice(0, 10) === today)) return true;
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  function currentWeekDates() {
+    const d = new Date();
+    const dayIdx = (d.getDay() + 6) % 7; // 0 = Po .. 6 = Ne
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dayIdx);
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const cur = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      out.push(cur.getFullYear() + '-' + String(cur.getMonth() + 1).padStart(2, '0') + '-' + String(cur.getDate()).padStart(2, '0'));
+    }
+    return out;
+  }
+
+  function isoWeekId(dateObj) {
+    const d = dateObj || new Date();
+    const tmp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = tmp.getUTCDay() || 7;
+    tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((tmp - yearStart) / 86400000) + 1) / 7);
+    return tmp.getUTCFullYear() + '-W' + String(weekNo).padStart(2, '0');
+  }
+
+  function daysUntilIso(targetIso) {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const p = String(targetIso || '').split('-').map(Number);
+    if (p.length !== 3) return 0;
+    const end = new Date(p[0], p[1] - 1, p[2]);
+    return Math.round((end - start) / 86400000);
+  }
+
+  function renderCorrelationsBox(st) {
+    const corr = ics().computeCorrelations(st.dailyReviews || {});
+    const fmt = (v) => v == null ? '-'.replace('\u2014', '-') : fmtCzechDecimal(v);
+    return `
+      <div class="os-card">
+        <div class="os-card-head" style="margin-bottom:8px">
+          <div>
+            <span class="os-micro">AUTOMATICKÉ KORELACE Z VAŠICH DAT</span>
+            <h3 class="os-h2">Co nejvíc ovlivňuje váš den</h3>
+          </div>
+        </div>
+        <div class="os-corr-cards">
+          <div class="os-corr-box">
+            <span class="os-micro">Trénink vs. bez tréninku</span>
+            <div style="font-size:12.5px">S tréninkem (n=${corr.training.yes.n}): <strong>Nálada ${fmt(corr.training.yes.mood)}</strong> · Energie ${fmt(corr.training.yes.energy)}</div>
+            <div class="os-meta">Bez tréninku (n=${corr.training.no.n}): Nálada ${fmt(corr.training.no.mood)} · Energie ${fmt(corr.training.no.energy)}</div>
+          </div>
+          <div class="os-corr-box">
+            <span class="os-micro">Spánek 8+ h vs. pod 8 h</span>
+            <div style="font-size:12.5px">8+ h (n=${corr.sleep.high.n}): <strong>Energie ${fmt(corr.sleep.high.energy)}</strong> · Stres ${fmt(corr.sleep.high.stress)}</div>
+            <div class="os-meta">Pod 8 h (n=${corr.sleep.low.n}): Energie ${fmt(corr.sleep.low.energy)} · Stres ${fmt(corr.sleep.low.stress)}</div>
+          </div>
+          <div class="os-corr-box">
+            <span class="os-micro">Tráva vs. bez trávy</span>
+            <div style="font-size:12.5px">S trávou (n=${corr.weed.yes.n}): Nálada ${fmt(corr.weed.yes.mood)} · Energie ${fmt(corr.weed.yes.energy)}</div>
+            <div class="os-meta">Bez (n=${corr.weed.no.n}): Nálada ${fmt(corr.weed.no.mood)} · Další spánek: ${corr.weed.yes.nextSleep == null ? '-' : fmtCzechDecimal(corr.weed.yes.nextSleep) + ' h'}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildCurrentWeekSummary(st) {
+    const weekDates = currentWeekDates();
+    const map = st.dailyReviews || {};
+    const weekList = weekDates.map((d) => map[d]).filter(Boolean);
+    const list = weekList.length ? weekList : Object.keys(map).sort().slice(-7).map((k) => map[k]);
+    const avg = (k) => list.length ? Math.round((list.reduce((s, r) => s + (Number(r[k]) || 0), 0) / list.length) * 10) / 10 : 0;
+    const stepsArr = list.filter((r) => Number(r.kroky) > 0);
+    const avgSteps = stepsArr.length ? Math.round(stepsArr.reduce((s, r) => s + Number(r.kroky), 0) / stepsArr.length) : 0;
+    const sortedMood = list.slice().sort((a, b) => (Number(b.nalada) || 0) - (Number(a.nalada) || 0));
+    const best = sortedMood[0];
+    const worst = sortedMood[sortedMood.length - 1];
+    return {
+      weekId: isoWeekId(new Date()),
+      count: list.length,
+      avgSleep: avg('spanek'),
+      avgMood: avg('nalada'),
+      avgEnergy: avg('energie'),
+      avgStress: avg('stres'),
+      avgSteps,
+      workouts: list.filter((r) => Number(r.trenink) === 1).length,
+      ankiDays: list.filter((r) => Boolean(r.anki)).length,
+      habitsPct: activeHabitsPct(st),
+      bestDay: best ? shortCzDate(best.datum) + ' (nálada ' + best.nalada + '/10)' : 'zatím bez dat',
+      worstDay: worst ? shortCzDate(worst.datum) + ' (nálada ' + worst.nalada + '/10)' : 'zatím bez dat',
+    };
+  }
+
+  function renderEveningModal(st) {
+    if (!ui.eveningOpen) return '';
+    const today = todayIsoLocal();
+    const todayIdx = (new Date().getDay() + 6) % 7;
+    const unfinished = (st.habits || []).filter((h) => !h.paused && !(h.days && h.days[todayIdx]));
+    const draft = getReviewDraft(Object.assign({}, st, { reviewDate: today }));
+    if (hasGymWorkoutToday(st)) draft.trenink = 1;
+
+    return `
+      <div class="os-modal-back" data-os-action="close-evening">
+        <div class="os-modal-card" data-os-stop-prop="1">
+          <div class="os-card-head">
+            <div>
+              <span class="os-micro">RYCHLÝ VEČERNÍ CHECK-IN (10 S)</span>
+              <h3 class="os-h2">Uzavřít dnešek (${shortCzDate(today)})</h3>
+            </div>
+            <button type="button" class="os-icon-btn" data-os-action="close-evening" aria-label="Zavřít">×</button>
+          </div>
+
+          <div class="os-micro" style="margin-bottom:6px">Nedokončené aktivní návyky (${unfinished.length})</div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px">
+            ${unfinished.length ? unfinished.map((h) => `
+              <div class="os-check-row" data-os-dot="${esc(h.id)}:${todayIdx}">
+                <div>
+                  <div style="font-size:13px;font-weight:700">${esc(h.title)}</div>
+                  ${Number(st.energyLevel) === 1 && h.minLabel ? `<span class="os-min-badge">Min. verze: ${esc(h.minLabel)}</span>` : ''}
+                </div>
+                <span class="os-badge">Splnit</span>
+              </div>
+            `).join('') : '<div class="os-meta" style="color:#10b981;font-weight:700">Všechny dnešní návyky jsou splněny!</div>'}
+          </div>
+
+          <div class="os-row" style="margin-bottom:10px;justify-content:space-between">
+            <div>
+              <div class="os-micro" style="margin-bottom:4px">Trénink</div>
+              <button type="button" class="os-btn sm ${draft.trenink ? 'primary' : ''}" data-os-rev-bool="trenink:${draft.trenink ? 0 : 1}">${draft.trenink ? '✓ Ano (1)' : 'Ne (0)'}</button>
+            </div>
+            <div>
+              <div class="os-micro" style="margin-bottom:4px">Anki</div>
+              <button type="button" class="os-btn sm ${draft.anki ? 'primary' : ''}" data-os-rev-bool="anki:${draft.anki ? 0 : 1}">${draft.anki ? '✓ Splněno' : 'Ne'}</button>
+            </div>
+            <div>
+              <div class="os-micro" style="margin-bottom:4px">Tráva</div>
+              <button type="button" class="os-btn sm ${draft.trava ? 'primary' : ''}" data-os-rev-bool="trava:${draft.trava ? 0 : 1}">${draft.trava ? 'Ano (1)' : 'Ne (0)'}</button>
+            </div>
+          </div>
+
+          <div class="os-form-field">
+            <span class="os-micro">Nálada: <strong>${draft.nalada}</strong></span>
+            <div class="os-scale-row">${[1,2,3,4,5,6,7,8,9,10].map((n) => `<button type="button" class="os-scale-btn ${Number(draft.nalada) === n ? 'active' : ''}" data-os-rev-scale="nalada:${n}">${n}</button>`).join('')}</div>
+          </div>
+          <div class="os-form-field">
+            <span class="os-micro">Energie: <strong>${draft.energie}</strong></span>
+            <div class="os-scale-row">${[1,2,3,4,5,6,7,8,9,10].map((n) => `<button type="button" class="os-scale-btn ${Number(draft.energie) === n ? 'active' : ''}" data-os-rev-scale="energie:${n}">${n}</button>`).join('')}</div>
+          </div>
+          <div class="os-form-field">
+            <span class="os-micro">Stres: <strong>${draft.stres}</strong></span>
+            <div class="os-scale-row">${[1,2,3,4,5,6,7,8,9,10].map((n) => `<button type="button" class="os-scale-btn ${Number(draft.stres) === n ? 'active' : ''}" data-os-rev-scale="stres:${n}">${n}</button>`).join('')}</div>
+          </div>
+
+          <button type="button" class="os-btn primary" data-os-action="save-evening" style="width:100%;margin-top:8px">Uložit a dobrou noc</button>
+        </div>
+      </div>
+    `;
+  }
 
   function todayIsoLocal() {
     const d = new Date();
@@ -743,11 +924,22 @@
 
   function renderHabitMatrixInner(st, alwaysManage) {
     const dayNames = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+    const weekDates = currentWeekDates();
+    const today = todayIsoLocal();
+    const ym = today.slice(0, 7);
+    const frozenList = (st.streakFreezes && st.streakFreezes[ym]) || [];
+    const frozenToday = frozenList.includes(today);
+    const remainingFreezes = Math.max(0, 2 - frozenList.length);
+    const isLowEnergy = Number(st.energyLevel) === 1;
     const active = (st.habits || []).filter((h) => !h.paused);
     const paused = (st.habits || []).filter((h) => h.paused);
     const showMgr = alwaysManage || ui.manageHabits || ui.editMode;
 
     return `
+      <div class="os-row" style="margin-bottom:8px;justify-content:space-between">
+        ${isLowEnergy ? '<span class="os-min-badge">Nízká energie: zobrazeny Min. verze návyků</span>' : '<span class="os-meta">Frekvenční cíle 1 až 7x týdně</span>'}
+        <button type="button" class="os-btn sm ${frozenToday ? 'primary' : ''}" data-os-action="freeze-today">❄ ${frozenToday ? 'Den zmrazen' : 'Zmrazit den'} (${remainingFreezes}/2)</button>
+      </div>
       <table class="os-matrix-table">
         <thead>
           <tr>
@@ -757,18 +949,23 @@
         </thead>
         <tbody>
           ${active.map((h) => {
-            const cnt = (h.days || []).filter(Boolean).length;
+            const evalWk = ics().evaluateHabitWeek(h, frozenList, weekDates);
             const isEditing = ui.editingHabitId === h.id;
             return `
               <tr>
                 <td>
                   ${isEditing ? `
                     <div class="os-row" style="gap:4px">
-                      <input class="os-input" id="os-rename-habit-inp" value="${esc(h.title)}" style="min-width:100px;padding:5px 8px;font-size:12.5px" />
+                      <input class="os-input" id="os-rename-habit-inp" value="${esc(h.title)}" style="min-width:95px;padding:5px 8px;font-size:12px" />
+                      <input class="os-input" id="os-rename-habit-min" value="${esc(h.minLabel || '')}" placeholder="Min. verze" style="min-width:85px;padding:5px 8px;font-size:12px" />
+                      <select class="os-input" id="os-rename-habit-freq" style="width:66px;padding:5px 6px;font-size:12px">
+                        ${[1,2,3,4,5,6,7].map((n) => `<option value="${n}" ${(Number(h.targetPerWeek) || 7) === n ? 'selected' : ''}>${n}x/t</option>`).join('')}
+                      </select>
                       <button type="button" class="os-btn sm primary" data-os-save-habit-name="${esc(h.id)}">OK</button>
                     </div>
                   ` : `
-                    <div>${esc(h.title)}<span class="os-habit-stat">${cnt}/7</span></div>
+                    <div>${esc(h.title)}<span class="os-habit-stat">${evalWk.doneCount}/${evalWk.target}${evalWk.met ? ' Splněno' : ''}</span></div>
+                    ${isLowEnergy && h.minLabel ? `<div class="os-min-badge">Min. verze: ${esc(h.minLabel)}</div>` : ''}
                     ${showMgr ? `
                       <div class="os-row" style="gap:4px;margin-top:4px">
                         <button type="button" class="os-btn sm" data-os-edit-habit="${esc(h.id)}">Upravit</button>
@@ -778,17 +975,28 @@
                     ` : ''}
                   `}
                 </td>
-                ${(h.days || [0,0,0,0,0,0,0]).map((val, di) => `
-                  <td><button type="button" class="os-dot-btn ${val ? 'on' : ''}" data-os-dot="${esc(h.id)}:${di}" aria-label="${esc(h.title)} ${dayNames[di]}"></button></td>
-                `).join('')}
+                ${(h.days || [0,0,0,0,0,0,0]).map((val, di) => {
+                  const isFrozenDay = !val && frozenList.includes(weekDates[di]);
+                  return `<td><button type="button" class="os-dot-btn ${val ? 'on' : isFrozenDay ? 'frozen' : ''}" data-os-dot="${esc(h.id)}:${di}" aria-label="${esc(h.title)} ${dayNames[di]}">${isFrozenDay ? '❄' : ''}</button></td>`;
+                }).join('')}
               </tr>
             `;
           }).join('') || '<tr><td colspan="8" class="os-meta">Žádné aktivní návyky. Přidejte si vlastní níže.</td></tr>'}
         </tbody>
       </table>
 
-      <div class="os-row" style="margin-top:11px">
-        <input class="os-input" id="os-add-habit-name" type="text" placeholder="Nový návyk (např. Studená sprcha, 10 min strečink)..." style="flex:1;min-width:170px" />
+      <div class="os-row" style="margin-top:11px;gap:6px">
+        <input class="os-input" id="os-add-habit-name" type="text" placeholder="Nový návyk (např. Běh 5 km)..." style="flex:1;min-width:130px" />
+        <input class="os-input" id="os-add-habit-min" type="text" placeholder="Min. verze (volitelné)" style="width:135px" />
+        <select class="os-input" id="os-add-habit-freq" style="width:74px" aria-label="Frekvence týdně">
+          <option value="7" selected>7x/t</option>
+          <option value="6">6x/t</option>
+          <option value="5">5x/t</option>
+          <option value="4">4x/t</option>
+          <option value="3">3x/t</option>
+          <option value="2">2x/t</option>
+          <option value="1">1x/t</option>
+        </select>
         <button type="button" class="os-btn sm primary" data-os-action="add-habit">+ Přidat</button>
       </div>
 
@@ -850,143 +1058,240 @@
 
   function renderDailyReviewSection(st) {
     const draft = getReviewDraft(st);
+    if (draft.datum === todayIsoLocal() && hasGymWorkoutToday(st)) draft.trenink = 1;
     const list = getReviewsInRange(st);
     const ranges = [7, 14, 30];
+    const sleepHist = list.map((r) => Number(r.spanek) || 0).filter((n) => n > 0);
+    const sleepDebt = ics().computeSleepDebt(sleepHist.length ? sleepHist : (st.sleepHistory || []), st.sleepGoal || 8, st.wakeTime || '07:00');
 
     const scaleBtns = (field, cur) => [1,2,3,4,5,6,7,8,9,10].map((n) => `
       <button type="button" class="os-scale-btn ${Number(cur) === n ? 'active' : ''}" data-os-rev-scale="${field}:${n}">${n}</button>
     `).join('');
 
-    return `
-      <div class="os-grid-equal">
-        <!-- Formular Denniho review 1:1 podle Obsidian sablony -->
+    let tabBody = '';
+    if (ui.reviewTab === 'tyden') {
+      const ws = buildCurrentWeekSummary(st);
+      const ref = (st.weeklyReflections && st.weeklyReflections[ws.weekId]) || { worked: '', improve: '' };
+      tabBody = `
         <div class="os-card">
           <div class="os-card-head">
             <div>
-              <span class="os-micro">OBSIDIAN ŠABLONA · 10 SEKUND</span>
-              <h3 class="os-h2">Denní review</h3>
+              <span class="os-micro">NEDĚLNÍ SOUHRN · ${esc(ws.weekId)}</span>
+              <h3 class="os-h2">Týdenní review</h3>
             </div>
-            <div class="os-row" style="gap:4px">
-              <button type="button" class="os-btn sm" data-os-rev-shift="-1" aria-label="Předchozí den">‹</button>
-              <input class="os-input" id="os-rev-date" type="date" value="${esc(draft.datum)}" style="width:136px;padding:5px 8px;font-size:12.5px" />
-              <button type="button" class="os-btn sm" data-os-rev-shift="1" aria-label="Další den">›</button>
+            <div class="os-row" style="gap:5px;flex-wrap:nowrap;flex-shrink:0">
+              <button type="button" class="os-btn sm primary" data-os-action="copy-weekly-md">Kopírovat .md</button>
+              <button type="button" class="os-btn sm" data-os-action="dl-weekly-md">Stáhnout ${esc(ws.weekId)}.md</button>
             </div>
           </div>
-
+          <div class="os-wrapped-stats">
+            <div class="os-wrapped-stat"><div class="os-micro">Ø Spánek</div><div class="os-big-num">${fmtCzechDecimal(ws.avgSleep)} h</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Ø Nálada / Energie</div><div class="os-big-num">${fmtCzechDecimal(ws.avgMood)} / ${fmtCzechDecimal(ws.avgEnergy)}</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Tréninky · Anki</div><div class="os-big-num">${ws.workouts} · ${ws.ankiDays} d</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Aktivní návyky</div><div class="os-big-num">${ws.habitsPct}%</div></div>
+          </div>
+          <div class="os-row" style="margin-bottom:12px;gap:8px">
+            <span class="os-badge">Nejlepší den: ${esc(ws.bestDay)}</span>
+            <span class="os-badge">Nejslabší den: ${esc(ws.worstDay)}</span>
+            <span class="os-badge">Ø kroky: ${ws.avgSteps.toLocaleString('cs-CZ')}</span>
+          </div>
           <div class="os-form-field">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span class="os-micro">Spánek (minulou noc)</span>
-              <div class="os-row" style="gap:6px">
-                <button type="button" class="os-btn sm" data-os-rev-sleep="-0.5">−0,5</button>
-                <strong style="font-size:15px">${fmtCzechDecimal(draft.spanek == null ? 8 : draft.spanek)} h</strong>
-                <button type="button" class="os-btn sm primary" data-os-rev-sleep="0.5">+0,5</button>
-              </div>
-            </div>
+            <span class="os-micro">Co fungovalo</span>
+            <textarea class="os-textarea" id="os-wk-worked" rows="2" placeholder="Co se tento týden povedlo...">${esc(ref.worked || '')}</textarea>
           </div>
-
-          <div class="os-row" style="margin-bottom:12px;justify-content:space-between">
+          <div class="os-form-field">
+            <span class="os-micro">Co zlepšit příští týden</span>
+            <textarea class="os-textarea" id="os-wk-improve" rows="2" placeholder="Jedna konkrétní věc na příští týden...">${esc(ref.improve || '')}</textarea>
+          </div>
+          <button type="button" class="os-btn primary" data-os-action="save-weekly-ref">Uložit týdenní reflexi</button>
+        </div>
+      `;
+    } else if (ui.reviewTab === 'historie') {
+      const map = st.dailyReviews || {};
+      const q = String(ui.historySearch || '').trim().toLowerCase();
+      const all = Object.keys(map).sort().reverse().map((k) => map[k]).filter((r) => {
+        if (q && !(String(r.poznamka || '').toLowerCase().includes(q) || String(r.datum || '').includes(q))) return false;
+        if (ui.historyFilter === 'energy7') return Number(r.energie) >= 7;
+        if (ui.historyFilter === 'stress6') return Number(r.stres) >= 6;
+        if (ui.historyFilter === 'train') return Number(r.trenink) === 1;
+        if (ui.historyFilter === 'anki') return Boolean(r.anki);
+        if (ui.historyFilter === 'weed') return Number(r.trava) === 1;
+        return true;
+      });
+      const filters = [
+        ['all', 'Vše'], ['energy7', 'Energie 7+'], ['stress6', 'Stres 6+'],
+        ['train', 'S tréninkem'], ['anki', 'S Anki'], ['weed', 'S trávou'],
+      ];
+      tabBody = `
+        <div class="os-card">
+          <div class="os-card-head">
             <div>
-              <div class="os-micro" style="margin-bottom:4px">Trénink</div>
-              <div class="os-row" style="gap:4px">
-                <button type="button" class="os-btn sm ${draft.trenink ? 'primary' : ''}" data-os-rev-bool="trenink:1">Ano (1)</button>
-                <button type="button" class="os-btn sm ${!draft.trenink ? 'primary' : ''}" data-os-rev-bool="trenink:0">Ne (0)</button>
+              <span class="os-micro">CHYTRÝ FILTR A HLEDÁNÍ</span>
+              <h3 class="os-h2">Historie záznamů (${all.length})</h3>
+            </div>
+          </div>
+          <input class="os-input" id="os-hist-search" type="text" value="${esc(ui.historySearch)}" placeholder="Hledat v poznámkách ke dni nebo podle data..." style="margin-bottom:9px" />
+          <div class="os-row" style="margin-bottom:12px;gap:5px">
+            ${filters.map(([id, lbl]) => `<button type="button" class="os-btn sm ${ui.historyFilter === id ? 'primary' : ''}" data-os-hist-filter="${id}">${lbl}</button>`).join('')}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${all.map((r) => `
+              <div class="os-check-row" data-os-open-rev-date="${esc(r.datum)}">
+                <div>
+                  <div style="font-size:13.5px;font-weight:800">${shortCzDate(r.datum)} · Nálada ${r.nalada}/10 · Energie ${r.energie}/10 · Spánek ${fmtCzechDecimal(r.spanek || 0)} h</div>
+                  <div class="os-meta">${r.trenink ? 'Trénink · ' : ''}${r.anki ? 'Anki · ' : ''}${r.trava ? 'Tráva · ' : ''}${esc(r.poznamka || 'Bez poznámky')}</div>
+                </div>
+                <span class="os-badge">Upravit</span>
               </div>
-            </div>
-            <div>
-              <div class="os-micro" style="margin-bottom:4px">Tráva</div>
-              <div class="os-row" style="gap:4px">
-                <button type="button" class="os-btn sm ${draft.trava ? 'primary' : ''}" data-os-rev-bool="trava:1">Ano (1)</button>
-                <button type="button" class="os-btn sm ${!draft.trava ? 'primary' : ''}" data-os-rev-bool="trava:0">Ne (0)</button>
-              </div>
-            </div>
-            <div>
-              <div class="os-micro" style="margin-bottom:4px">Anki</div>
-              <button type="button" class="os-btn sm ${draft.anki ? 'primary' : ''}" data-os-rev-bool="anki:${draft.anki ? 0 : 1}">${draft.anki ? '✓ Splněno' : 'Nesplněno'}</button>
-            </div>
-          </div>
-
-          <div class="os-form-field">
-            <span class="os-micro">Nálada (1 až 10): <strong>${draft.nalada}</strong></span>
-            <div class="os-scale-row">${scaleBtns('nalada', draft.nalada)}</div>
-          </div>
-
-          <div class="os-form-field">
-            <span class="os-micro">Energie (1 až 10): <strong>${draft.energie}</strong></span>
-            <div class="os-scale-row">${scaleBtns('energie', draft.energie)}</div>
-          </div>
-
-          <div class="os-form-field">
-            <span class="os-micro">Stres (1 až 10): <strong>${draft.stres}</strong></span>
-            <div class="os-scale-row">${scaleBtns('stres', draft.stres)}</div>
-          </div>
-
-          <div class="os-row" style="margin-bottom:10px">
-            <div style="flex:1;min-width:130px">
-              <div class="os-micro" style="margin-bottom:4px">Kroky</div>
-              <input class="os-input" id="os-rev-kroky" type="number" inputmode="numeric" value="${esc(draft.kroky == null ? '' : draft.kroky)}" placeholder="6000" />
-            </div>
-            <div style="flex:1;min-width:120px">
-              <div class="os-micro" style="margin-bottom:4px">Spáleno kcal</div>
-              <input class="os-input" id="os-rev-kcal" type="number" inputmode="numeric" value="${esc(draft.kcal == null ? '' : draft.kcal)}" placeholder="2800" />
-            </div>
-            <div style="width:92px">
-              <div class="os-micro" style="margin-bottom:4px">Anki karet</div>
-              <input class="os-input" id="os-rev-anki-cards" type="number" inputmode="numeric" value="${esc(draft.ankiCards == null ? '' : draft.ankiCards)}" placeholder="70" />
-            </div>
-          </div>
-          <div class="os-row" style="margin-bottom:11px;gap:5px">
-            <button type="button" class="os-btn sm" data-os-rev-steps="6000">6 000 kroků</button>
-            <button type="button" class="os-btn sm" data-os-rev-steps="10000">10 000 kroků</button>
-            <button type="button" class="os-btn sm" data-os-rev-steps="+1000">+1 000</button>
-          </div>
-
-          <div class="os-form-field">
-            <span class="os-micro">Poznámka ke dni</span>
-            <textarea class="os-textarea" id="os-rev-note" rows="2" placeholder="Co se dnes povedlo nebo co si poznamenat do Obsidianu...">${esc(draft.poznamka || '')}</textarea>
-          </div>
-
-          <div class="os-row">
-            <button type="button" class="os-btn primary" data-os-action="save-review" style="flex:1">Uložit denní review</button>
-            <button type="button" class="os-btn sm" data-os-action="copy-review-md">Kopírovat .md</button>
-            <button type="button" class="os-btn sm" data-os-action="dl-review-md">Stáhnout .md</button>
+            `).join('') || '<p class="os-meta">Žádné záznamy neodpovídají zvolenému filtru.</p>'}
           </div>
         </div>
-
-        <!-- 3 automaticke zive SVG grafy -->
-        <div class="os-stack">
+      `;
+    } else if (ui.reviewTab === 'wrapped') {
+      const wrapped = ics().computeMonthlyWrapped(st.dailyReviews || {}, st.habits || [], ui.wrappedMonth);
+      tabBody = `
+        <div class="os-wrapped-card">
+          <div class="os-card-head">
+            <div>
+              <span class="os-micro">MĚSÍČNÍ SOUHRN</span>
+              <h3 class="os-h2">Měsíční Wrapped (${esc(wrapped.yearMonth)})</h3>
+            </div>
+            <div class="os-row" style="gap:6px">
+              <input class="os-input" id="os-wrapped-month" type="month" value="${esc(ui.wrappedMonth)}" style="width:142px;padding:5px 8px;font-size:12.5px" />
+              <button type="button" class="os-btn sm primary" data-os-action="copy-wrapped">Kopírovat shrnutí</button>
+            </div>
+          </div>
+          <div class="os-wrapped-stats">
+            <div class="os-wrapped-stat"><div class="os-micro">Tréninky</div><div class="os-big-num">${wrapped.workouts}</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Spánek celkem</div><div class="os-big-num">${fmtCzechDecimal(wrapped.totalSleep)} h</div><div class="os-meta">Ø ${fmtCzechDecimal(wrapped.avgSleep)} h</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Kroky celkem</div><div class="os-big-num">${wrapped.totalSteps.toLocaleString('cs-CZ')}</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Dny s Anki</div><div class="os-big-num">${wrapped.ankiDays}</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Nejdelší série</div><div class="os-big-num">${wrapped.bestStreak} d</div></div>
+            <div class="os-wrapped-stat"><div class="os-micro">Ø Nálada</div><div class="os-big-num">${fmtCzechDecimal(wrapped.avgMood)}/10</div></div>
+          </div>
+        </div>
+      `;
+    } else {
+      tabBody = `
+        <div class="os-grid-equal">
           <div class="os-card">
             <div class="os-card-head">
               <div>
-                <span class="os-micro">GRAF 1 · VÝVOJ DLE REVIEW</span>
-                <h3 class="os-h2">Nálada, Energie a Stres</h3>
+                <span class="os-micro">OBSIDIAN ŠABLONA · 10 SEKUND</span>
+                <h3 class="os-h2">Denní review</h3>
               </div>
-              <div class="os-seg" style="width:170px">
-                ${ranges.map((d) => `<button type="button" class="os-seg-btn ${Number(st.reviewRange || 14) === d ? 'active' : ''}" data-os-rev-range="${d}">${d} d</button>`).join('')}
+              <div class="os-row" style="gap:4px">
+                <button type="button" class="os-btn sm" data-os-rev-shift="-1" aria-label="Předchozí den">‹</button>
+                <input class="os-input" id="os-rev-date" type="date" value="${esc(draft.datum)}" style="width:136px;padding:5px 8px;font-size:12.5px" />
+                <button type="button" class="os-btn sm" data-os-rev-shift="1" aria-label="Další den">›</button>
               </div>
             </div>
-            ${renderMoodEnergyStressChart(st, list)}
+
+            <div class="os-form-field">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="os-micro">Spánek (minulou noc)</span>
+                <div class="os-row" style="gap:6px">
+                  <button type="button" class="os-btn sm" data-os-rev-sleep="-0.5">−0,5</button>
+                  <strong style="font-size:15px">${fmtCzechDecimal(draft.spanek == null ? 8 : draft.spanek)} h</strong>
+                  <button type="button" class="os-btn sm primary" data-os-rev-sleep="0.5">+0,5</button>
+                </div>
+              </div>
+              <div class="os-row" style="justify-content:space-between;margin-top:4px">
+                <span class="os-meta">7d dluh: <strong>${sleepDebt.debtHours >= 0 ? '+' : ''}${fmtCzechDecimal(sleepDebt.debtHours)} h</strong> · Usnout: <strong>${sleepDebt.recommendedBedtime}</strong></span>
+                <label class="os-meta" style="display:inline-flex;align-items:center;gap:4px">Budík <input class="os-input" id="os-wake-time" type="time" value="${esc(st.wakeTime || '07:00')}" style="width:86px;padding:3px 6px;font-size:11.5px" /></label>
+              </div>
+            </div>
+
+            <div class="os-row" style="margin-bottom:12px;justify-content:space-between">
+              <div>
+                <div class="os-micro" style="margin-bottom:4px">Trénink</div>
+                <div class="os-row" style="gap:4px">
+                  <button type="button" class="os-btn sm ${draft.trenink ? 'primary' : ''}" data-os-rev-bool="trenink:1">Ano (1)</button>
+                  <button type="button" class="os-btn sm ${!draft.trenink ? 'primary' : ''}" data-os-rev-bool="trenink:0">Ne (0)</button>
+                </div>
+              </div>
+              <div>
+                <div class="os-micro" style="margin-bottom:4px">Tráva</div>
+                <div class="os-row" style="gap:4px">
+                  <button type="button" class="os-btn sm ${draft.trava ? 'primary' : ''}" data-os-rev-bool="trava:1">Ano (1)</button>
+                  <button type="button" class="os-btn sm ${!draft.trava ? 'primary' : ''}" data-os-rev-bool="trava:0">Ne (0)</button>
+                </div>
+              </div>
+              <div>
+                <div class="os-micro" style="margin-bottom:4px">Anki</div>
+                <button type="button" class="os-btn sm ${draft.anki ? 'primary' : ''}" data-os-rev-bool="anki:${draft.anki ? 0 : 1}">${draft.anki ? '✓ Splněno' : 'Nesplněno'}</button>
+              </div>
+            </div>
+
+            <div class="os-form-field">
+              <span class="os-micro">Nálada (1 až 10): <strong>${draft.nalada}</strong></span>
+              <div class="os-scale-row">${scaleBtns('nalada', draft.nalada)}</div>
+            </div>
+            <div class="os-form-field">
+              <span class="os-micro">Energie (1 až 10): <strong>${draft.energie}</strong></span>
+              <div class="os-scale-row">${scaleBtns('energie', draft.energie)}</div>
+            </div>
+            <div class="os-form-field">
+              <span class="os-micro">Stres (1 až 10): <strong>${draft.stres}</strong></span>
+              <div class="os-scale-row">${scaleBtns('stres', draft.stres)}</div>
+            </div>
+
+            <div class="os-row" style="margin-bottom:10px">
+              <div style="flex:1;min-width:120px"><div class="os-micro" style="margin-bottom:4px">Kroky</div><input class="os-input" id="os-rev-kroky" type="number" inputmode="numeric" value="${esc(draft.kroky == null ? '' : draft.kroky)}" /></div>
+              <div style="flex:1;min-width:110px"><div class="os-micro" style="margin-bottom:4px">Spáleno kcal</div><input class="os-input" id="os-rev-kcal" type="number" inputmode="numeric" value="${esc(draft.kcal == null ? '' : draft.kcal)}" /></div>
+              <div style="width:88px"><div class="os-micro" style="margin-bottom:4px">Anki karet</div><input class="os-input" id="os-rev-anki-cards" type="number" inputmode="numeric" value="${esc(draft.ankiCards == null ? '' : draft.ankiCards)}" /></div>
+            </div>
+            <div class="os-row" style="margin-bottom:11px;gap:5px">
+              <button type="button" class="os-btn sm" data-os-rev-steps="6000">6 000 kroků</button>
+              <button type="button" class="os-btn sm" data-os-rev-steps="10000">10 000 kroků</button>
+              <button type="button" class="os-btn sm" data-os-rev-steps="+1000">+1 000</button>
+            </div>
+
+            <div class="os-form-field">
+              <span class="os-micro">Poznámka ke dni</span>
+              <textarea class="os-textarea" id="os-rev-note" rows="2" placeholder="Poznámka do Obsidianu...">${esc(draft.poznamka || '')}</textarea>
+            </div>
+
+            <div class="os-row">
+              <button type="button" class="os-btn primary" data-os-action="save-review" style="flex:1">Uložit denní review</button>
+              <button type="button" class="os-btn sm" data-os-action="copy-review-md">Kopírovat .md</button>
+              <button type="button" class="os-btn sm" data-os-action="dl-review-md">Stáhnout .md</button>
+            </div>
           </div>
 
-          <div class="os-card">
-            <div class="os-card-head" style="margin-bottom:8px">
-              <div>
-                <span class="os-micro">GRAF 2 · REGENERACE A POHYB</span>
-                <h3 class="os-h2">Spánek (h) &amp; Kroky</h3>
+          <div class="os-stack">
+            <div class="os-card">
+              <div class="os-card-head">
+                <div><span class="os-micro">GRAF 1 · VÝVOJ</span><h3 class="os-h2">Nálada, Energie a Stres</h3></div>
+                <div class="os-seg" style="width:165px">
+                  ${ranges.map((d) => `<button type="button" class="os-seg-btn ${Number(st.reviewRange || 14) === d ? 'active' : ''}" data-os-rev-range="${d}">${d} d</button>`).join('')}
+                </div>
               </div>
+              ${renderMoodEnergyStressChart(st, list)}
             </div>
-            ${renderSleepStepsChart(st, list)}
-          </div>
-
-          <div class="os-card">
-            <div class="os-card-head" style="margin-bottom:8px">
-              <div>
-                <span class="os-micro">GRAF 3 · KORELACE A NÁVYKY</span>
-                <h3 class="os-h2">Trénink · Anki · Tráva · Návyky</h3>
-              </div>
+            <div class="os-card">
+              <div class="os-card-head" style="margin-bottom:8px"><div><span class="os-micro">GRAF 2 · REGENERACE</span><h3 class="os-h2">Spánek (h) &amp; Kroky</h3></div></div>
+              ${renderSleepStepsChart(st, list)}
             </div>
-            ${renderCorrelationChart(st, list)}
+            <div class="os-card">
+              <div class="os-card-head" style="margin-bottom:8px"><div><span class="os-micro">GRAF 3 · KORELACE A NÁVYKY</span><h3 class="os-h2">Trénink · Anki · Tráva · Návyky</h3></div></div>
+              ${renderCorrelationChart(st, list)}
+            </div>
           </div>
         </div>
+        ${renderCorrelationsBox(st)}
+      `;
+    }
+
+    return `
+      <div class="os-stack">
+        <div class="os-seg">
+          <button type="button" class="os-seg-btn ${ui.reviewTab === 'dnes' ? 'active' : ''}" data-os-rev-tab="dnes">Dnes &amp; Grafy</button>
+          <button type="button" class="os-seg-btn ${ui.reviewTab === 'tyden' ? 'active' : ''}" data-os-rev-tab="tyden">Týdenní review</button>
+          <button type="button" class="os-seg-btn ${ui.reviewTab === 'historie' ? 'active' : ''}" data-os-rev-tab="historie">Historie</button>
+          <button type="button" class="os-seg-btn ${ui.reviewTab === 'wrapped' ? 'active' : ''}" data-os-rev-tab="wrapped">Wrapped</button>
+        </div>
+        ${tabBody}
       </div>
     `;
   }
@@ -1048,6 +1353,8 @@
           <button type="button" class="os-btn primary sm" data-os-action="add-area">+ Oblast</button>
         </div>
         <div class="os-row">
+          <span class="os-badge">${data().cloudStatus === 'synced' ? 'Synchronizováno se Supabase' : 'Lokální uložení'}</span>
+          <button type="button" class="os-btn sm" data-os-action="sync-cloud">Synchronizovat</button>
           <button type="button" class="os-btn sm" data-os-action="export-json">Zálohovat JSON</button>
           <button type="button" class="os-btn sm danger" data-os-action="reset-all">Obnovit výchozí</button>
         </div>
@@ -1078,6 +1385,77 @@
 
     const blocksHtml = order.map((bId, idx) => {
       const ctrl = renderBlockControls(bId, idx, order.length);
+
+      if (bId === 'morning') {
+        const today = todayIsoLocal();
+        if (st.morningDismissedDate === today && !ui.editMode) return '';
+        const sleepDebt = ics().computeSleepDebt(st.sleepHistory || [], st.sleepGoal || 8, st.wakeTime || '07:00');
+        const elv = Number(st.energyLevel) || 2;
+        return `
+          <div class="os-card os-span-12">
+            ${ctrl}
+            <div class="os-card-head" style="margin-bottom:8px">
+              <div>
+                <span class="os-micro">RANNÍ KARTA DNE · ${czechShortDate()}</span>
+                <h3 class="os-h2">Start dne &amp; Energy Mode</h3>
+              </div>
+              <button type="button" class="os-btn sm" data-os-action="dismiss-morning">Skrýt pro dnešek</button>
+            </div>
+            <div class="os-row" style="justify-content:space-between;gap:10px">
+              <div class="os-row" style="gap:6px">
+                <span class="os-badge">Spánek: ${fmtCzechDecimal(st.sleepHours || 7.5)} h (${sleepDebt.debtHours >= 0 ? '+' : ''}${fmtCzechDecimal(sleepDebt.debtHours)} h)</span>
+                <span class="os-badge">Top 3: ${st.top3.filter((x) => x.done).length}/${st.top3.length}</span>
+                <span class="os-badge">${hasGymWorkoutToday(st) ? 'Trénink zapsán' : 'Plán: Fitko / běh'}</span>
+              </div>
+              <div class="os-seg" style="width:240px">
+                <button type="button" class="os-seg-btn ${elv === 1 ? 'active' : ''}" data-os-energy-lvl="1">Nízká</button>
+                <button type="button" class="os-seg-btn ${elv === 2 ? 'active' : ''}" data-os-energy-lvl="2">Střední</button>
+                <button type="button" class="os-seg-btn ${elv === 3 ? 'active' : ''}" data-os-energy-lvl="3">Vysoká</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (bId === 'milestones') {
+        const msList = st.milestones || [];
+        return `
+          <div class="os-card os-span-12">
+            ${ctrl}
+            <div class="os-card-head" style="margin-bottom:8px">
+              <div>
+                <span class="os-micro">ODPOČET HLAVNÍCH DAT</span>
+                <h3 class="os-h2">MILNÍKY 2027</h3>
+              </div>
+              <span class="os-badge">${msList.length} milníků</span>
+            </div>
+            <div class="os-milestone-grid">
+              ${msList.map((m) => {
+                const days = daysUntilIso(m.date);
+                return `
+                  <div class="os-ms-card">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+                      <span style="font-size:13px;font-weight:800">${esc(m.title)}</span>
+                      ${ui.editMode ? `<button type="button" class="os-btn sm danger" data-os-del-ms="${esc(m.id)}">×</button>` : ''}
+                    </div>
+                    <div class="os-ms-days">${days >= 0 ? 'Za ' + days + ' dní' : 'Proběhlo'}</div>
+                    <div class="os-meta">Termín: ${shortCzDate(m.date)} · Připravenost ${m.readiness}%</div>
+                    <div class="os-goal-track"><div class="os-goal-fill" style="width:${m.readiness}%"></div></div>
+                    <button type="button" class="os-btn sm" data-os-ms-boost="${esc(m.id)}">+5 % příprava</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            ${ui.editMode ? `
+              <div class="os-row" style="margin-top:10px;gap:6px">
+                <input class="os-input" id="os-new-ms-title" type="text" placeholder="Nový milník 2027..." style="flex:1;min-width:140px" />
+                <input class="os-input" id="os-new-ms-date" type="date" value="2027-05-01" style="width:140px" />
+                <button type="button" class="os-btn sm primary" data-os-action="add-ms">+ Milník</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
 
       if (bId === 'dnesHero') {
         return `
@@ -1459,7 +1837,8 @@
         <div class="os-drawer-group">Přehled</div>
         <button type="button" class="os-drawer-item ${st.section === 'home' ? 'active' : ''}" data-os-sec="home"><span>Hlavní přehled 2027</span></button>
         <button type="button" class="os-drawer-item ${st.section === 'habits' ? 'active' : ''}" data-os-sec="habits"><span>Habit Tracker (úpravy &amp; pauza)</span></button>
-        <button type="button" class="os-drawer-item ${st.section === 'review' ? 'active' : ''}" data-os-sec="review"><span>Denní review &amp; Grafy</span></button>
+        <button type="button" class="os-drawer-item ${st.section === 'review' && ui.reviewTab !== 'wrapped' ? 'active' : ''}" data-os-sec="review"><span>Denní review &amp; Grafy</span></button>
+        <button type="button" class="os-drawer-item ${st.section === 'review' && ui.reviewTab === 'wrapped' ? 'active' : ''}" data-os-action="open-wrapped"><span>Měsíční Wrapped</span></button>
         <button type="button" class="os-drawer-item ${st.section === 'dnes' ? 'active' : ''}" data-os-sec="dnes"><span>Dnes (Energy Mode + .ics)</span></button>
 
         <div class="os-drawer-group">Výživa a tělo (kcal-app)</div>
@@ -1530,7 +1909,7 @@
 
     el.innerHTML = `
       ${renderAlpineBackdrop()}
-      ${renderDrawer(st)}
+      ${renderDrawer(st)}${renderEveningModal(st)}
       <div class="os-wrap">
         <header class="os-topbar">
           <button type="button" class="os-icon-btn" data-os-action="open-drawer" aria-label="Otevřít menu">☰ Menu</button>
@@ -1541,7 +1920,10 @@
               <div class="os-top-sub">${st.xp || 0} XP dnes</div>
             </div>
           </div>
-          <button type="button" class="os-icon-btn ${ui.editMode ? 'active' : ''}" data-os-action="toggle-edit">${ui.editMode ? 'Hotovo' : 'Upravit'}</button>
+          <div class="os-row" style="gap:6px">
+            <button type="button" class="os-icon-btn" data-os-action="open-evening">Večer<span class="os-hide-xs"> (10 s)</span></button>
+            <button type="button" class="os-icon-btn ${ui.editMode ? 'active' : ''}" data-os-action="toggle-edit">${ui.editMode ? 'Hotovo' : 'Upravit'}</button>
+          </div>
         </header>
         ${content}
       </div>
@@ -1806,6 +2188,60 @@
     });
 
 
+
+    // Stop propagation inside evening modal card
+    el.querySelectorAll('[data-os-stop-prop]').forEach((n) => n.addEventListener('click', (e) => e.stopPropagation()));
+
+    // Energy level (#7, #8)
+    el.querySelectorAll('[data-os-energy-lvl]').forEach((b) => {
+      b.addEventListener('click', () => {
+        st.energyLevel = Number(b.dataset.osEnergyLvl);
+        st.energy = st.energyLevel === 1 ? 25 : st.energyLevel === 2 ? 65 : 95;
+        data().save();
+        showIsland(st.energyLevel === 1 ? 'Nízká energie: aktivovány Min. verze návyků' : 'Energy Mode upraven');
+        render();
+      });
+    });
+
+    // Milestones (#11)
+    el.querySelectorAll('[data-os-ms-boost]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        const m = (st.milestones || []).find((x) => x.id === b.dataset.osMsBoost);
+        if (m) { m.readiness = Math.min(100, (Number(m.readiness) || 0) + 5); award(10, m.title + ': ' + m.readiness + ' %', ev); render(); }
+      });
+    });
+    el.querySelectorAll('[data-os-del-ms]').forEach((b) => {
+      b.addEventListener('click', () => {
+        st.milestones = (st.milestones || []).filter((x) => x.id !== b.dataset.osDelMs);
+        data().save();
+        render();
+      });
+    });
+
+    // Review sub-tabs, wake time, history search/filter, wrapped month
+    el.querySelectorAll('[data-os-rev-tab]').forEach((b) => {
+      b.addEventListener('click', () => { ui.reviewTab = b.dataset.osRevTab; render(); });
+    });
+    const wakeInp = el.querySelector('#os-wake-time');
+    if (wakeInp) wakeInp.addEventListener('change', (e) => { st.wakeTime = e.target.value || '07:00'; data().save(); render(); });
+
+    const histInp = el.querySelector('#os-hist-search');
+    if (histInp) histInp.addEventListener('input', (e) => { ui.historySearch = e.target.value; render(); });
+    el.querySelectorAll('[data-os-hist-filter]').forEach((b) => {
+      b.addEventListener('click', () => { ui.historyFilter = b.dataset.osHistFilter; render(); });
+    });
+    el.querySelectorAll('[data-os-open-rev-date]').forEach((n) => {
+      n.addEventListener('click', () => {
+        st.reviewDate = n.dataset.osOpenRevDate;
+        ui.reviewDraft = null;
+        ui.reviewTab = 'dnes';
+        data().save();
+        render();
+      });
+    });
+    const wrapInp = el.querySelector('#os-wrapped-month');
+    if (wrapInp) wrapInp.addEventListener('change', (e) => { ui.wrappedMonth = e.target.value || ui.wrappedMonth; render(); });
+
     // Habit Tracker management (edit, save rename, pause, resume, delete)
     el.querySelectorAll('[data-os-edit-habit]').forEach((b) => {
       b.addEventListener('click', () => { ui.editingHabitId = b.dataset.osEditHabit; render(); });
@@ -1813,9 +2249,15 @@
     el.querySelectorAll('[data-os-save-habit-name]').forEach((b) => {
       b.addEventListener('click', () => {
         const inp = el.querySelector('#os-rename-habit-inp');
+        const minInp = el.querySelector('#os-rename-habit-min');
+        const freqSel = el.querySelector('#os-rename-habit-freq');
         const txt = (inp && inp.value || '').trim();
         const h = st.habits.find((x) => x.id === b.dataset.osSaveHabitName);
-        if (h && txt) h.title = txt;
+        if (h && txt) {
+          h.title = txt;
+          h.minLabel = (minInp && minInp.value || '').trim();
+          h.targetPerWeek = Math.max(1, Math.min(7, Number(freqSel && freqSel.value) || 7));
+        }
         ui.editingHabitId = null;
         data().save();
         showIsland('Návyk přejmenován');
@@ -1921,12 +2363,83 @@
         else if (act === 'toggle-paused') { ui.showPaused = !ui.showPaused; render(); }
         else if (act === 'add-habit') {
           const inp = el.querySelector('#os-add-habit-name');
+          const minInp = el.querySelector('#os-add-habit-min');
+          const freqSel = el.querySelector('#os-add-habit-freq');
           const txt = (inp && inp.value || '').trim();
           if (!txt) return;
-          st.habits.push({ id: 'h-' + Date.now(), title: txt, xp: 15, paused: false, days: [0,0,0,0,0,0,0] });
+          const freq = Math.max(1, Math.min(7, Number(freqSel && freqSel.value) || 7));
+          st.habits.push({ id: 'h-' + Date.now(), title: txt, minLabel: (minInp && minInp.value || '').trim(), targetPerWeek: freq, xp: 15, paused: false, days: [0,0,0,0,0,0,0] });
           data().save();
-          showIsland('Návyk přidán: ' + txt);
+          showIsland('Návyk přidán (' + freq + 'x/týden)');
           render();
+        } else if (act === 'freeze-today') {
+          const res = data().toggleStreakFreeze(todayIsoLocal());
+          showIsland(res.ok ? (res.frozen ? 'Den zmrazen (zbývá ' + res.remaining + '/2)' : 'Zmrazení zrušeno') : 'Vyčerpali jste oba žolíky na tento měsíc');
+          render();
+        } else if (act === 'open-evening') {
+          ui.eveningOpen = true;
+          render();
+        } else if (act === 'close-evening') {
+          ui.eveningOpen = false;
+          render();
+        } else if (act === 'save-evening') {
+          const today = todayIsoLocal();
+          const d = getReviewDraft(Object.assign({}, st, { reviewDate: today }));
+          data().saveDailyReview(today, d);
+          ui.eveningOpen = false;
+          award(25, 'Dnešek uzavřen, dobrou noc!', ev);
+          render();
+        } else if (act === 'dismiss-morning') {
+          st.morningDismissedDate = todayIsoLocal();
+          data().save();
+          render();
+        } else if (act === 'add-ms') {
+          const t = (el.querySelector('#os-new-ms-title')?.value || '').trim();
+          const dt = el.querySelector('#os-new-ms-date')?.value || '2027-05-01';
+          if (!t) return;
+          st.milestones = st.milestones || [];
+          st.milestones.push({ id: 'ms-' + Date.now(), title: t, date: dt, readiness: 20 });
+          data().save();
+          showIsland('Milník přidán');
+          render();
+        } else if (act === 'open-wrapped') {
+          st.section = 'review';
+          ui.reviewTab = 'wrapped';
+          ui.drawerOpen = false;
+          data().save();
+          render();
+        } else if (act === 'save-weekly-ref') {
+          const ws = buildCurrentWeekSummary(st);
+          st.weeklyReflections = st.weeklyReflections || {};
+          st.weeklyReflections[ws.weekId] = {
+            worked: el.querySelector('#os-wk-worked')?.value || '',
+            improve: el.querySelector('#os-wk-improve')?.value || '',
+          };
+          data().save();
+          showIsland('Týdenní reflexe uložena');
+        } else if (act === 'copy-weekly-md' || act === 'dl-weekly-md') {
+          const ws = buildCurrentWeekSummary(st);
+          const ref = {
+            worked: el.querySelector('#os-wk-worked')?.value || (st.weeklyReflections?.[ws.weekId]?.worked || ''),
+            improve: el.querySelector('#os-wk-improve')?.value || (st.weeklyReflections?.[ws.weekId]?.improve || ''),
+          };
+          const md = ics().buildWeeklyReviewMarkdown(ws, ref);
+          if (act === 'copy-weekly-md' && navigator.clipboard) { void navigator.clipboard.writeText(md); showIsland('Týdenní .md zkopírováno'); }
+          else {
+            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+            const u = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = u; a.download = ws.weekId + '.md'; a.click();
+            setTimeout(() => URL.revokeObjectURL(u), 1000);
+            showIsland('Staženo ' + ws.weekId + '.md');
+          }
+        } else if (act === 'copy-wrapped') {
+          const w = ics().computeMonthlyWrapped(st.dailyReviews || {}, st.habits || [], ui.wrappedMonth);
+          if (navigator.clipboard) { void navigator.clipboard.writeText(w.summaryText); showIsland('Měsíční Wrapped zkopírován'); }
+        } else if (act === 'sync-cloud') {
+          void data().syncNow().then((ok) => {
+            showIsland(ok ? 'Synchronizováno se Supabase' : 'Uloženo lokálně (nepřihlášen)');
+            render();
+          });
         } else if (act === 'save-review') {
           const d = syncReviewInputs();
           data().saveDailyReview(d.datum, d);
@@ -2010,6 +2523,20 @@
     const st = data().state;
     const sub = String(route || '').split('/')[1];
     if (sub && ['home', 'habits', 'review', 'dnes', 'studium', 'obsidian'].includes(sub)) st.section = sub;
+    if (!ui.pwaActionHandled) {
+      ui.pwaActionHandled = true;
+      const act = new URLSearchParams(location.search).get('action');
+      if (act === 'evening') ui.eveningOpen = true;
+      else if (act === 'habits') st.section = 'habits';
+      else if (act === 'water') {
+        st.water = Math.min(16, (st.water || 0) + 1);
+        data().save();
+        showIsland('Přidána sklenice vody (' + st.water + '/' + (st.waterGoal || 8) + ')');
+      }
+      if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+    }
     render();
     void data().loadCloud().then((changed) => { if (changed) render(); });
   }

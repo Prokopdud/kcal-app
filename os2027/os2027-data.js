@@ -42,10 +42,21 @@
       theme: 'aurora', // aurora (Sklo nad horami) | mission (Mission Control) | paper | ocean
       layout: 'bento', // bento | classic | compact
       heroView: 'path3d', // path3d | radar | strom | sisyfos
-      blockOrder: ['dnesHero', 'visual', 'goals', 'widgets', 'matrix', 'review', 'now'],
+      blockOrder: ['morning', 'dnesHero', 'visual', 'goals', 'milestones', 'widgets', 'matrix', 'review', 'now'],
       hiddenBlocks: [],
       xp: 65,
       energy: 65,
+      energyLevel: 2, // 1 = Nizka (Min. verze), 2 = Stredni, 3 = Vysoka
+      morningDismissedDate: null,
+      wakeTime: '07:00',
+      sleepGoal: 8,
+      streakFreezes: {}, // { '2026-12': ['2026-12-27'] } max 2 za mesic
+      weeklyReflections: {}, // { '2026-W52': { worked: '', improve: '' } }
+      milestones: [
+        { id: 'ms-anat', title: 'Zkoušky Anatomie FBMI', date: '2027-01-04', readiness: 68 },
+        { id: 'ms-med', title: 'Přijímačky na medicínu 2027', date: '2027-06-15', readiness: 42 },
+        { id: 'ms-sum', title: 'Letní prázdniny / cíl formy 2027', date: '2027-07-01', readiness: 55 },
+      ],
       selectedArea: 'anatomie',
       anatomyCardsDone: 310,
       doneExams: [],
@@ -76,13 +87,13 @@
         { id: 'g5', title: 'Přijímačky na medicínu 2027', current: 42, target: 100, unit: '%', step: 5 },
       ],
 
-      // Weekly Habit Matrix (Po-Ne) s podporou pozastaveni (paused)
+      // Weekly Habit Matrix (Po-Ne) s podporou pozastaveni, frekvence (1-7x) a Min. verze
       habits: [
-        { id: 'h-anki', title: 'Anki anatomie', xp: 20, paused: false, days: [1, 1, 1, 1, 1, 0, 1] },
-        { id: 'h-fitko', title: 'Pohyb / běh / fitko', xp: 20, paused: false, days: [1, 0, 1, 0, 1, 1, 0] },
-        { id: 'h-kcal', title: 'Zápis kalorií', xp: 15, paused: false, days: [1, 1, 1, 0, 1, 1, 1] },
-        { id: 'h-read', title: 'Čtení / kreativita', xp: 15, paused: false, days: [0, 1, 0, 1, 1, 0, 1] },
-        { id: 'h-sleep', title: 'Spánek 7,5+ h', xp: 15, paused: false, days: [1, 0, 1, 1, 0, 1, 1] },
+        { id: 'h-anki', title: 'Anki anatomie', minLabel: '5 min Anki', targetPerWeek: 7, xp: 20, paused: false, days: [1, 1, 1, 1, 1, 0, 1] },
+        { id: 'h-fitko', title: 'Pohyb / běh / fitko', minLabel: '10 min procházka', targetPerWeek: 4, xp: 20, paused: false, days: [1, 0, 1, 0, 1, 1, 0] },
+        { id: 'h-kcal', title: 'Zápis kalorií', minLabel: 'Zapsat aspoň 2 jídla', targetPerWeek: 7, xp: 15, paused: false, days: [1, 1, 1, 0, 1, 1, 1] },
+        { id: 'h-read', title: 'Čtení / kreativita', minLabel: '5 stran knihy', targetPerWeek: 4, xp: 15, paused: false, days: [0, 1, 0, 1, 1, 0, 1] },
+        { id: 'h-sleep', title: 'Spánek 7,5+ h', minLabel: 'Do postele do 23:30', targetPerWeek: 6, xp: 15, paused: false, days: [1, 0, 1, 1, 0, 1, 1] },
       ],
 
       // Denni review podle Obsidian sablony (01 Atlas/Sablony/Denni review.md)
@@ -205,8 +216,17 @@
     const top3Done = (st.top3 || []).filter((t) => t.done).length;
     const top3Total = Math.max(1, (st.top3 || []).length);
     const todayIdx = (new Date().getDay() + 6) % 7; // 0 = Po .. 6 = Ne
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const ym = todayIso.slice(0, 7);
+    const frozenToday = Array.isArray(st.streakFreezes && st.streakFreezes[ym]) && st.streakFreezes[ym].includes(todayIso);
     const activeHabits = (st.habits || []).filter((h) => !h.paused);
-    const habDone = activeHabits.filter((h) => h.days && h.days[todayIdx]).length;
+    const habDone = activeHabits.filter((h) => {
+      if (frozenToday) return true;
+      if (h.days && h.days[todayIdx]) return true;
+      const target = Math.max(1, Math.min(7, Number(h.targetPerWeek) || 7));
+      const weekCnt = (h.days || []).filter(Boolean).length;
+      return target < 7 && weekCnt >= target;
+    }).length;
     const habTotal = Math.max(1, activeHabits.length);
     const waterRatio = Math.min(1, (st.water || 0) / Math.max(1, st.waterGoal || 8));
     const readRatio = Math.min(1, (st.readingMin || 0) / Math.max(1, st.readingGoal || 30));
@@ -228,6 +248,7 @@
 
   let state = loadLocal();
   let syncTimer = null;
+  let cloudStatus = 'local'; // local | syncing | synced
 
   function saveLocal() {
     try {
@@ -237,12 +258,46 @@
 
   async function saveCloud() {
     const api = root.KcalApp;
-    if (!api || api.preview || !api.client || !api.userId) return;
+    if (!api || api.preview || !api.client || !api.userId) {
+      cloudStatus = 'local';
+      return false;
+    }
     try {
-      await api.client
+      cloudStatus = 'syncing';
+      const { error } = await api.client
         .from(CLOUD_TABLE)
         .upsert({ user_id: api.userId, payload: state, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
-    } catch (_e) {}
+      cloudStatus = error ? 'local' : 'synced';
+      return !error;
+    } catch (_e) {
+      cloudStatus = 'local';
+      return false;
+    }
+  }
+
+  async function syncNow() {
+    const pulled = await loadCloud();
+    const pushed = await saveCloud();
+    return pulled || pushed;
+  }
+
+  function toggleStreakFreeze(dateIso) {
+    const d = String(dateIso || new Date().toISOString().slice(0, 10));
+    const ym = d.slice(0, 7);
+    state.streakFreezes = state.streakFreezes || {};
+    const list = Array.isArray(state.streakFreezes[ym]) ? state.streakFreezes[ym].slice() : [];
+    if (list.includes(d)) {
+      state.streakFreezes[ym] = list.filter((x) => x !== d);
+      save();
+      return { ok: true, frozen: false, remaining: 2 - state.streakFreezes[ym].length };
+    }
+    if (list.length >= 2) {
+      return { ok: false, frozen: false, remaining: 0 };
+    }
+    list.push(d);
+    state.streakFreezes[ym] = list;
+    save();
+    return { ok: true, frozen: true, remaining: 2 - list.length };
   }
 
   function save() {
@@ -260,8 +315,9 @@
         .select('payload')
         .eq('user_id', api.userId)
         .maybeSingle();
-      if (error || !data || !data.payload) return false;
+      if (error || !data || !data.payload) { cloudStatus = 'local'; return false; }
       state = Object.assign(createDefaultState(), data.payload);
+      cloudStatus = 'synced';
       saveLocal();
       return true;
     } catch (_e) {
@@ -332,6 +388,7 @@
 
   root.OS2027Data = {
     get state() { return state; },
+    get cloudStatus() { return cloudStatus; },
     ANKI_LEVELS,
     EXAM_SCHEDULE,
     EXISTING_PAGES,
@@ -343,6 +400,8 @@
     buildTreeObsidianMarkdown,
     importTreeMarkdown,
     saveDailyReview,
+    syncNow,
+    toggleStreakFreeze,
     resetToDefault,
   };
 })(window);

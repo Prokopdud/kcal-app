@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseIcs, parseVideoUrl, toObsidianMarkdown, buildDailyReviewMarkdown } = require('./os2027-ics.js');
+const { parseIcs, parseVideoUrl, toObsidianMarkdown, buildDailyReviewMarkdown, computeSleepDebt, computeCorrelations, evaluateHabitWeek, buildWeeklyReviewMarkdown, computeMonthlyWrapped } = require('./os2027-ics.js');
 
 test('parseIcs parsuje udalosti z Apple i Google Kalendare', () => {
   const sample = [
@@ -91,4 +91,66 @@ test('buildDailyReviewMarkdown generuje presny Obsidian YAML bez dlouhych pomlce
   assert.ok(md.includes('anki: true (90 karet)'));
   assert.ok(md.includes('## Poznámka ke dni'));
   assert.ok(!md.includes('\u2014'));
+});
+
+test('buildWeeklyReviewMarkdown generuje tydenni souhrn bez dlouhych pomlcek', () => {
+  const md = buildWeeklyReviewMarkdown({
+    weekId: '2026-W52',
+    avgSleep: 8.5,
+    avgMood: 7.2,
+    avgEnergy: 6.8,
+    avgStress: 3.5,
+    avgSteps: 6400,
+    workouts: 3,
+    ankiDays: 6,
+    habitsPct: 82,
+    bestDay: '2026-12-20 (nálada 7)',
+    worstDay: '2026-12-18 (nálada 4)',
+  }, { worked: 'Pravidelné Anki ráno.', improve: 'Chodit spát dřív.' });
+  assert.ok(md.includes('typ: tydenni-review'));
+  assert.ok(md.includes('tyden: 2026-W52'));
+  assert.ok(md.includes('prumer_spanek: 8,5'));
+  assert.ok(md.includes('## Co fungovalo'));
+  assert.ok(!md.includes('\u2014'));
+});
+
+test('computeCorrelations pocita prumery pro trenink, spanek a travu', () => {
+  const corr = computeCorrelations({
+    '2026-12-18': { datum: '2026-12-18', spanek: 7.0, trenink: 0, trava: 0, nalada: 5, energie: 5, stres: 6 },
+    '2026-12-19': { datum: '2026-12-19', spanek: 8.5, trenink: 1, trava: 1, nalada: 8, energie: 8, stres: 3 },
+    '2026-12-20': { datum: '2026-12-20', spanek: 9.0, trenink: 1, trava: 0, nalada: 9, energie: 8, stres: 2 },
+  });
+  assert.equal(corr.training.yes.n, 2);
+  assert.equal(corr.training.yes.mood, 8.5);
+  assert.equal(corr.sleep.high.n, 2);
+  assert.equal(corr.sleep.low.n, 1);
+  assert.equal(corr.weed.yes.n, 1);
+  assert.equal(corr.weed.yes.nextSleep, 9.0);
+});
+
+test('computeSleepDebt vraci spankovy dluh a cas usinani', () => {
+  const res = computeSleepDebt([7, 7, 7.5, 8, 7.5, 8, 7], 8, '07:00');
+  assert.equal(res.debtHours, -4);
+  assert.match(res.recommendedBedtime, /^\d{2}:\d{2}$/);
+});
+
+test('evaluateHabitWeek podporuje frekvencni navyky a Streak Freeze', () => {
+  const weekDates = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'];
+  const freq = evaluateHabitWeek({ targetPerWeek: 3, days: [1, 0, 1, 0, 1, 0, 0] }, [], weekDates);
+  assert.equal(freq.met, true);
+  assert.equal(freq.doneCount, 3);
+  const frozen = evaluateHabitWeek({ targetPerWeek: 4, days: [1, 0, 1, 0, 1, 0, 0] }, ['2026-12-24'], weekDates);
+  assert.equal(frozen.frozenCount, 1);
+  assert.equal(frozen.met, true);
+});
+
+test('computeMonthlyWrapped shrnuje mesic bez dlouhych pomlcek', () => {
+  const w = computeMonthlyWrapped({
+    '2026-12-18': { datum: '2026-12-18', spanek: 9, trenink: 0, nalada: 4, kroky: 3500, anki: true },
+    '2026-12-20': { datum: '2026-12-20', spanek: 8.5, trenink: 1, nalada: 7, kroky: 6000, anki: true },
+  }, [{ id: 'h1', paused: false, days: [1, 1, 1, 0, 1, 1, 0] }], '2026-12');
+  assert.equal(w.workouts, 1);
+  assert.equal(w.totalSteps, 9500);
+  assert.equal(w.bestStreak, 3);
+  assert.ok(!w.summaryText.includes('\u2014'));
 });
