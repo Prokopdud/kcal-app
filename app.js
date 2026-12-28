@@ -4,7 +4,7 @@
   const UI_KEY = 'kcal-app-ui-v1';
   const ACT_KEY = 'kcal-app-activities-v1';
   const AMOUNT_KEY = 'kcal-app-amount-v1';
-  const APP_ROUTES = ['prehled', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko', 'os2027'];
+  const APP_ROUTES = ['prehled', 'kalorie', 'progres', 'jidla', 'vice', 'nastaveni', 'zasoby', 'mikro', 'fitko', 'os2027'];
   const WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
   const SALT_GOAL = 5;
   const SUGAR_GOAL = 50;
@@ -1143,7 +1143,7 @@
   function navKey(name) {
     if (name === 'zasoby' || name === 'mikro' || name === 'nastaveni') return 'vice';
     if (String(name).startsWith('fitko')) return 'fitko';
-    if (String(name).startsWith('os2027')) return 'os2027';
+    if (String(name).startsWith('os2027') || name === 'kalorie') return 'prehled';
     return name;
   }
 
@@ -1539,7 +1539,7 @@
 
   function renderScreen(name) {
     paintDate();
-    if (name === 'prehled') renderPrehled();
+    if (name === 'prehled' || name === 'kalorie') renderPrehled();
     else if (name === 'progres') renderProgres();
     else if (name === 'jidla') void renderJidla();
     else if (name === 'vice') renderVice();
@@ -1551,7 +1551,7 @@
   function navigate(name) {
     if (name === 'dnes' || name === 'pridat') name = 'prehled';
     const fitko = String(name).startsWith('fitko');
-    const os2027 = String(name).startsWith('os2027');
+    const os2027 = name === 'prehled' || String(name).startsWith('os2027');
     if (!fitko && !os2027 && !APP_ROUTES.includes(name)) name = 'prehled';
     openMenu = null;
     openSwipeId = null;
@@ -1560,7 +1560,7 @@
     const phoneEl = document.querySelector('.phone');
     if (phoneEl) phoneEl.classList.toggle('os2027-wide', os2027);
     document.querySelectorAll('.screen').forEach((screen) => {
-      screen.classList.toggle('active', screen.id === 'screen-' + (fitko ? 'fitko' : os2027 ? 'os2027' : name));
+      screen.classList.toggle('active', screen.id === 'screen-' + (fitko ? 'fitko' : os2027 ? 'os2027' : name === 'kalorie' ? 'prehled' : name));
     });
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.nav === navKey(name));
