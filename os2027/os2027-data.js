@@ -89,11 +89,11 @@
 
       // Weekly Habit Matrix (Po-Ne) s podporou pozastaveni, frekvence (1-7x) a Min. verze
       habits: [
-        { id: 'h-anki', title: 'Anki anatomie', minLabel: '5 min Anki', targetPerWeek: 7, xp: 20, paused: false, days: [1, 1, 1, 1, 1, 0, 1] },
-        { id: 'h-fitko', title: 'Pohyb / běh / fitko', minLabel: '10 min procházka', targetPerWeek: 4, xp: 20, paused: false, days: [1, 0, 1, 0, 1, 1, 0] },
-        { id: 'h-kcal', title: 'Zápis kalorií', minLabel: 'Zapsat aspoň 2 jídla', targetPerWeek: 7, xp: 15, paused: false, days: [1, 1, 1, 0, 1, 1, 1] },
-        { id: 'h-read', title: 'Čtení / kreativita', minLabel: '5 stran knihy', targetPerWeek: 4, xp: 15, paused: false, days: [0, 1, 0, 1, 1, 0, 1] },
-        { id: 'h-sleep', title: 'Spánek 7,5+ h', minLabel: 'Do postele do 23:30', targetPerWeek: 6, xp: 15, paused: false, days: [1, 0, 1, 1, 0, 1, 1] },
+        { id: 'h-anki', title: 'Anki anatomie', minLabel: '5 min Anki', targetPerWeek: 7, xp: 20, paused: false, days: [0,0,0,0,0,0,0] },
+        { id: 'h-fitko', title: 'Pohyb / běh / fitko', minLabel: '10 min procházka', targetPerWeek: 4, xp: 20, paused: false, days: [0,0,0,0,0,0,0] },
+        { id: 'h-kcal', title: 'Zápis kalorií', minLabel: 'Zapsat aspoň 2 jídla', targetPerWeek: 7, xp: 15, paused: false, days: [0,0,0,0,0,0,0] },
+        { id: 'h-read', title: 'Čtení / kreativita', minLabel: '5 stran knihy', targetPerWeek: 4, xp: 15, paused: false, days: [0,0,0,0,0,0,0] },
+        { id: 'h-sleep', title: 'Spánek 7,5+ h', minLabel: 'Do postele do 23:30', targetPerWeek: 6, xp: 15, paused: false, days: [0,0,0,0,0,0,0] },
       ],
 
       // Denni review podle Obsidian sablony (01 Atlas/Sablony/Denni review.md)
@@ -213,10 +213,11 @@
   }
 
   function computeTodayScore(st) {
+    ensureHabitWeek();
     const top3Done = (st.top3 || []).filter((t) => t.done).length;
     const top3Total = Math.max(1, (st.top3 || []).length);
     const todayIdx = (new Date().getDay() + 6) % 7; // 0 = Po .. 6 = Ne
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = habitLocalIso(new Date());
     const ym = todayIso.slice(0, 7);
     const frozenToday = Array.isArray(st.streakFreezes && st.streakFreezes[ym]) && st.streakFreezes[ym].includes(todayIso);
     const activeHabits = (st.habits || []).filter((h) => !h.paused);
@@ -246,7 +247,72 @@
     }
   }
 
+  function habitLocalIso(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function habitWeekStart(d = new Date()) {
+    return habitLocalIso(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
+  }
+
+  function habitWeekDates(start) {
+    const p = start.split('-').map(Number);
+    return Array.from({ length: 7 }, (_, i) => habitLocalIso(new Date(p[0], p[1] - 1, p[2] + i)));
+  }
+
+  function ensureHabitWeek() {
+    if (!state || !Array.isArray(state.habits)) return 0;
+    const week = habitWeekStart();
+    let changed = 0;
+    state.habits.forEach((h) => {
+      if (!h) return;
+      if (!Array.isArray(h.days)) h.days = [0, 0, 0, 0, 0, 0, 0];
+      if (!h.history || typeof h.history !== 'object' || Array.isArray(h.history)) h.history = {};
+      if (!h.habitWeek) {
+        h.habitWeek = week;
+        changed = Math.max(changed, 1);
+      } else if (h.habitWeek < week) {
+        h.history[h.habitWeek] = h.days.slice();
+        h.days = Array.isArray(h.history[week]) ? h.history[week].slice() : [0, 0, 0, 0, 0, 0, 0];
+        delete h.history[week];
+        h.habitWeek = week;
+        changed = 2;
+      }
+    });
+    if (changed) {
+      try {
+        if (localStorage.getItem(STORAGE_KEY)) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (_e) {}
+    }
+    return changed;
+  }
+
+  function habitOnDate(h, dateIso) {
+    if (!h || !dateIso) return false;
+    const week = h.habitWeek || habitWeekStart();
+    let idx = habitWeekDates(week).indexOf(dateIso);
+    if (idx >= 0) return Boolean(h.days && h.days[idx]);
+    const p = String(dateIso).split('-').map(Number);
+    if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) return false;
+    const d = new Date(p[0], p[1] - 1, p[2]);
+    const start = habitWeekStart(d);
+    idx = (d.getDay() + 6) % 7;
+    return Boolean(h.history && Array.isArray(h.history[start]) && h.history[start][idx]);
+  }
+
+  function habitsPctOnDate(st, dateIso) {
+    const habits = (st.habits || []).filter((h) => !h.paused || habitOnDate(h, dateIso));
+    if (!habits.length) return 0;
+    const done = habits.filter((h) => habitOnDate(h, dateIso)).length;
+    return Math.round((done / habits.length) * 100);
+  }
+
   let state = loadLocal();
+  if (ensureHabitWeek()) {
+    try {
+      if (localStorage.getItem(STORAGE_KEY)) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (_e) {}
+  }
   let syncTimer = null;
   let cloudStatus = 'local'; // local | syncing | synced
 
@@ -257,6 +323,7 @@
   }
 
   async function saveCloud() {
+    if (ensureHabitWeek()) saveLocal();
     const api = root.KcalApp;
     if (!api || api.preview || !api.client || !api.userId) {
       cloudStatus = 'local';
@@ -301,6 +368,7 @@
   }
 
   function save() {
+    ensureHabitWeek();
     saveLocal();
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => { void saveCloud(); }, 500);
@@ -317,6 +385,7 @@
         .maybeSingle();
       if (error || !data || !data.payload) { cloudStatus = 'local'; return false; }
       state = Object.assign(createDefaultState(), data.payload);
+      ensureHabitWeek();
       cloudStatus = 'synced';
       saveLocal();
       return true;
@@ -396,6 +465,9 @@
     ankiColorForPct,
     computeTodayScore,
     save,
+    ensureHabitWeek,
+    habitOnDate,
+    habitsPctOnDate,
     loadCloud,
     buildTreeObsidianMarkdown,
     importTreeMarkdown,
