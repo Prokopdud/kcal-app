@@ -292,7 +292,22 @@
     let bestStreak = 0;
     active.forEach((h) => {
       let cur = 0;
-      (h.days || []).forEach((d) => {
+      let days = h.days || [];
+      if (h.habitWeek) {
+        const recorded = {};
+        const weeks = Object.assign({}, h.history || {}, { [h.habitWeek]: h.days || [] });
+        Object.keys(weeks).forEach((w) => {
+          const p = w.split('-').map(Number);
+          (weeks[w] || []).forEach((v, i) => {
+            const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + i));
+            recorded[d.toISOString().slice(0, 10)] = v;
+          });
+        });
+        const p = ym.split('-').map(Number);
+        const count = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+        days = Array.from({ length: count }, (_, i) => recorded[ym + '-' + String(i + 1).padStart(2, '0')] || 0);
+      }
+      days.forEach((d) => {
         if (d) { cur++; if (cur > bestStreak) bestStreak = cur; } else cur = 0;
       });
     });

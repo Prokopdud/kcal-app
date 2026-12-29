@@ -3,6 +3,7 @@
   const data = () => root.OS2027Data;
   const ics = () => root.OS2027Ics;
 
+  let renderedHabitDate = null;
   const ui = {
     drawerOpen: false,
     editMode: false,
@@ -542,21 +543,50 @@
   /* 7. Rocni Heatmapa 2027 (GitHub-style) */
   function renderHeatmap2027(score) {
     const cells = [];
-    const total = 104; // 26 sloupcu x 4 radky kompaktniho prehledu konzistence
-    for (let i = 0; i < total; i++) {
-      let lv = 0;
-      if (i === total - 1) {
-        lv = score >= 80 ? 4 : score >= 55 ? 3 : score >= 30 ? 2 : score > 0 ? 1 : 0;
-      } else {
-        const seed = (i * 37 + 13) % 11;
-        lv = seed > 8 ? 4 : seed > 6 ? 3 : seed > 3 ? 2 : seed > 1 ? 1 : 0;
-      }
-      cells.push(`<span class="os-hm-cell ${lv ? 'l' + lv : ''}" title="Den ${i + 1}"></span>`);
+    const st = data().state;
+    const today = todayIsoLocal();
+    const first = shiftIsoDate(today, -103);
+    for (let i = 0; i < 104; i++) {
+      const day = shiftIsoDate(first, i);
+      const pct = data().habitsPctOnDate(st, day);
+      const lv = pct >= 80 ? 4 : pct >= 55 ? 3 : pct >= 30 ? 2 : pct > 0 ? 1 : 0;
+      const label = shortCzDate(day) + ' ' + day.slice(0, 4) + ': ' + pct + ' % návyků';
+      cells.push(`<span class="os-hm-cell ${lv ? 'l' + lv : ''}" title="${esc(label)}" aria-label="${esc(label)}"></span>`);
     }
-    return `<div class="os-heatmap">${cells.join('')}</div>`;
+    return `<div class="os-heatmap">${cells.join('')}</div>
+      <div class="os-row" style="justify-content:space-between;margin-top:6px">
+        <span class="os-meta">${shortCzDate(first)} ${first.slice(0, 4)}</span>
+        <span class="os-meta">Dnes ${shortCzDate(today)} ${today.slice(0, 4)}</span>
+      </div>`;
   }
 
-
+  function renderHabitHistory(st) {
+    const habits = st.habits || [];
+    const weeks = new Set();
+    habits.forEach((h) => Object.keys(h.history || {}).forEach((w) => weeks.add(w)));
+    const sorted = Array.from(weeks).sort().reverse();
+    const dayNames = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+    return `
+      <details class="os-card" ${ui.habitHistoryOpen ? 'open' : ''} id="os-habit-history">
+        <summary class="os-h2" style="cursor:pointer">Předchozí týdny</summary>
+        ${sorted.length ? sorted.map((w) => {
+          return `
+            <h4 style="margin:16px 0 8px">${esc(shortCzDate(w))} ${esc(w.slice(0, 4))} až ${esc(shortCzDate(shiftIsoDate(w, 6)))} ${esc(shiftIsoDate(w, 6).slice(0, 4))}</h4>
+            <table class="os-matrix-table">
+              <thead><tr><th>Návyk</th>${dayNames.map((d) => `<th>${d}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${habits.filter((h) => h.history && Array.isArray(h.history[w])).map((h) => `
+                  <tr><td>${esc(h.title)}</td>${dayNames.map((d, i) => {
+                    const day = shiftIsoDate(w, i);
+                    const done = Boolean(h.history[w][i]);
+                    const frozen = (st.streakFreezes && st.streakFreezes[day.slice(0, 7)] || []).includes(day);
+                    return `<td style="text-align:center" aria-label="${esc(h.title)} ${esc(day)}: ${done ? 'splněno' : frozen ? 'zmrazeno' : 'bez záznamu'}">${done ? '✓' : frozen ? '❄' : '·'}</td>`;
+                  }).join('')}</tr>`).join('')}
+              </tbody>
+            </table>`;
+        }).join('') : '<p class="os-meta">Až začne nový týden, předchozí záznamy najdete tady.</p>'}
+      </details>`;
+  }
 
   function hasGymWorkoutToday(st) {
     const today = todayIsoLocal();
@@ -900,13 +930,14 @@
   }
 
   function renderCorrelationChart(st, list) {
-    const habPct = activeHabitsPct(st);
     return `
       <div style="display:flex;flex-direction:column;gap:6px">
         <div class="os-corr-row" style="background:transparent;border:none;font-weight:800;color:var(--os-muted)">
           <span>Den</span><span>Trénink</span><span>Anki</span><span>Tráva</span><span>Aktivní návyky</span>
         </div>
-        ${list.slice(-7).map((r) => `
+        ${list.slice(-7).map((r) => {
+            const habPct = data().habitsPctOnDate(st, r.datum);
+            return `
           <div class="os-corr-row">
             <span style="font-weight:800">${shortCzDate(r.datum)}</span>
             <span><span class="os-anki-dot" style="display:inline-block;margin-right:4px;background:${r.trenink ? '#10b981' : 'rgba(255,255,255,0.18)'}"></span>${r.trenink ? 'Ano' : 'Ne'}</span>
@@ -917,7 +948,8 @@
               <span style="font-weight:800">${habPct}%</span>
             </div>
           </div>
-        `).join('')}
+        `;
+          }).join('')}
       </div>
     `;
   }
@@ -927,9 +959,10 @@
     const weekDates = currentWeekDates();
     const today = todayIsoLocal();
     const ym = today.slice(0, 7);
-    const frozenList = (st.streakFreezes && st.streakFreezes[ym]) || [];
+    const monthFreezes = (st.streakFreezes && st.streakFreezes[ym]) || [];
+    const frozenList = Object.values(st.streakFreezes || {}).reduce((all, days) => all.concat(Array.isArray(days) ? days : []), []);
     const frozenToday = frozenList.includes(today);
-    const remainingFreezes = Math.max(0, 2 - frozenList.length);
+    const remainingFreezes = Math.max(0, 2 - monthFreezes.length);
     const isLowEnergy = Number(st.energyLevel) === 1;
     const active = (st.habits || []).filter((h) => !h.paused);
     const paused = (st.habits || []).filter((h) => h.paused);
@@ -944,7 +977,7 @@
         <thead>
           <tr>
             <th>Aktivní návyk (${active.length})</th>
-            ${dayNames.map((d) => `<th>${d}</th>`).join('')}
+            ${dayNames.map((d) => `<th>${d}<div class="os-meta">${shortCzDate(weekDates[dayNames.indexOf(d)])}</div></th>`).join('')}
           </tr>
         </thead>
         <tbody>
@@ -1045,10 +1078,11 @@
           <p class="os-meta" style="margin-bottom:10px">Přidávejte, upravujte nebo dočasně pozastavujte návyky. Pozastavené návyky si pamatují historii, ale nekazí denní skóre.</p>
           ${renderHabitMatrixInner(st, true)}
         </div>
+        ${renderHabitHistory(st)}
         <div class="os-card">
           <div class="os-card-head">
-            <span class="os-micro">ROČNÍ HEATMAPA 2027</span>
-            <span class="os-meta">${score} % dnes</span>
+            <span class="os-micro">NÁVYKY ZA POSLEDNÍCH 104 DNÍ</span>
+            <span class="os-meta">${data().habitsPctOnDate(st, todayIsoLocal())} % dnes</span>
           </div>
           ${renderHeatmap2027(score)}
         </div>
@@ -1618,7 +1652,7 @@
             <div class="os-card-head">
               <div>
                 <span class="os-micro">TÝDENNÍ KONZISTENCE</span>
-                <h3 class="os-h2">MATICE NÁVYKŮ &amp; HEATMAPA 2027</h3>
+                <h3 class="os-h2">MATICE NÁVYKŮ &amp; HISTORIE</h3>
               </div>
               <div class="os-row" style="gap:6px">
                 <button type="button" class="os-btn sm ${ui.manageHabits ? 'primary' : ''}" data-os-action="toggle-manage-habits">${ui.manageHabits ? 'Hotovo' : 'Spravovat'}</button>
@@ -1628,8 +1662,8 @@
             ${renderHabitMatrixInner(st, false)}
             <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--os-border)">
               <div class="os-card-head" style="margin-bottom:8px">
-                <span class="os-micro">ROČNÍ HEATMAPA 2027 (DNEŠEK REAGUJE ŽIVĚ)</span>
-                <span class="os-meta">${score} % dnes</span>
+                <span class="os-micro">NÁVYKY ZA POSLEDNÍCH 104 DNÍ</span>
+                <span class="os-meta">${data().habitsPctOnDate(st, todayIsoLocal())} % dnes</span>
               </div>
               ${renderHeatmap2027(score)}
             </div>
@@ -1878,6 +1912,8 @@
   function render() {
     const el = document.getElementById('screen-os2027');
     if (!el) return;
+    data().ensureHabitWeek();
+    renderedHabitDate = todayIsoLocal();
     const scroller = document.getElementById('screens');
     const prevScroll = scroller ? scroller.scrollTop : 0;
 
@@ -1936,6 +1972,8 @@
 
   function bindEvents(el) {
     const st = data().state;
+    const historyDetails = el.querySelector('#os-habit-history');
+    if (historyDetails) historyDetails.addEventListener('toggle', () => { if (historyDetails.isConnected) ui.habitHistoryOpen = historyDetails.open; });
 
     el.querySelectorAll('[data-os-sec]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -2015,6 +2053,7 @@
     el.querySelectorAll('[data-os-dot]').forEach((b) => {
       b.addEventListener('click', (ev) => {
         const [hId, dayIdx] = b.dataset.osDot.split(':');
+        if (data().ensureHabitWeek() === 2 || (b.closest('.os-modal-card') && renderedHabitDate !== todayIsoLocal())) { data().save(); render(); return; }
         const h = st.habits.find((x) => x.id === hId);
         if (!h || !h.days) return;
         const i = Number(dayIdx);
@@ -2545,6 +2584,17 @@
     const scr = document.getElementById('screen-os2027');
     if (scr && scr.classList.contains('active')) render();
   });
+
+  function refreshHabitDate() {
+    const scr = document.getElementById('screen-os2027');
+    if (!scr || !scr.classList.contains('active')) return;
+    if (renderedHabitDate === todayIsoLocal()) return;
+    const active = document.activeElement;
+    if (active && scr.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    render();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshHabitDate(); });
+  setInterval(refreshHabitDate, 30000);
 
   root.OS2027 = { open, render };
   const initScr = document.getElementById('screen-os2027');
