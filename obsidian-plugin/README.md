@@ -27,3 +27,8 @@ Složka denních poznámek je v nastavení. Výchozí je `03 Kalendář/Denní p
 6. Synchronizace běží po otevření Obsidianu, pár sekund po uložení denní poznámky a příkazem **Synchronizovat Fitko**.
 
 Odhlášení v nastavení pluginu token smaže.
+
+## Obousměrné denní review (verze 0.2)
+
+Pro instalaci použijte sestavené soubory ze složky `bundle/`. Po úpravě zdrojů je znovu sestavte příkazem `node obsidian-plugin/build.js`.
+Zápis zpět do poznámek je ve výchozím stavu vypnutý. Podrobnosti jsou v `integrations/README.md`.

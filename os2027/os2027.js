@@ -96,6 +96,7 @@
         }
       } catch (_e) {}
     }
+    if (root.OS2027Link) weights = root.OS2027Link.weights(weights);
     return { kcal, protein, weights };
   }
 
@@ -776,6 +777,7 @@
           ankiCards: 70,
           poznamka: '',
         };
+    if (root.OS2027Link) root.OS2027Link.draftCreated(ui.reviewDraft);
     return ui.reviewDraft;
   }
 
@@ -1383,7 +1385,7 @@
     const c = 2 * Math.PI * r;
     const dash = c - (score / 100) * c;
 
-    const suggestions = [];
+    let suggestions = [];
     for (const a of st.areas) {
       for (const sk of a.skills) {
         if (sk.mastery <= 1 && suggestions.length < 3) {
@@ -1392,6 +1394,7 @@
       }
     }
 
+    if (root.OS2027Link) suggestions = root.OS2027Link.suggestions(st, suggestions);
     if (root.OS2027EditCore) root.OS2027EditCore.ensureBlocks(st);
     const order = (st.blockOrder || ['dnesHero', 'visual', 'widgets', 'goals', 'matrix', 'now']).filter((b) => !(st.hiddenBlocks || []).includes(b));
 
@@ -1869,6 +1872,9 @@
         <button type="button" class="os-drawer-item" data-os-action="toggle-obs-menu"><span>Obsidian Bridge</span><span>${ui.openObsMenu ? '▾' : '▸'}</span></button>
         ${ui.openObsMenu ? `<div class="os-drawer-sub"><button type="button" class="os-drawer-item ${st.section === 'obsidian' ? 'active' : ''}" data-os-sec="obsidian"><span>Sync Co umím / Co neumím</span></button></div>` : ''}
 
+        <div class="os-drawer-group">Systém</div>
+        <button type="button" class="os-drawer-item ${st.section === 'propojeni' ? 'active' : ''}" data-os-sec="propojeni"><span>Propojení</span></button>
+
         <div class="os-drawer-group">Vzhled a úpravy</div>
         <button type="button" class="os-drawer-item" data-os-action="toggle-edit-from-drawer"><span>${ui.editMode ? 'Ukončit editační studio' : 'Otevřít editační studio'}</span></button>
       </aside>
@@ -1897,6 +1903,7 @@
     const prevScroll = scroller ? scroller.scrollTop : 0;
 
     const st = data().state;
+    if (root.OS2027Link) root.OS2027Link.beforeRender(st, ui);
     const score = data().computeTodayScore(st);
     const prevScore = ui.lastScore == null ? score : ui.lastScore;
     ui.lastScore = score;
@@ -1912,6 +1919,7 @@
       dnes: 'Dnes · Energie',
       studium: 'Studium a testy',
       obsidian: 'Obsidian Sync',
+      propojeni: 'Propojení',
     };
 
     let content = '';
@@ -1920,6 +1928,7 @@
     else if (st.section === 'dnes') content = renderEnergySection(st);
     else if (st.section === 'studium') content = renderStudySection(st);
     else if (st.section === 'obsidian') content = renderObsidianSection();
+    else if (st.section === 'propojeni' && root.OS2027Link) content = root.OS2027Link.render(st);
     else content = renderHomeSection(st);
 
     el.innerHTML = `
@@ -1946,6 +1955,7 @@
 
     bindEvents(el);
     if (root.OS2027Edit) root.OS2027Edit.enhance(el, ui);
+    if (root.OS2027Link) root.OS2027Link.enhance(el, ui);
     if (scroller) scroller.scrollTop = prevScroll;
     if (prevScore !== score) animateScoreNumber(prevScore, score);
   }
@@ -2538,7 +2548,7 @@
   function open(route) {
     const st = data().state;
     const sub = String(route || '').split('/')[1];
-    if (sub && ['home', 'habits', 'review', 'dnes', 'studium', 'obsidian'].includes(sub)) st.section = sub;
+    if (sub && ['home', 'habits', 'review', 'dnes', 'studium', 'obsidian', 'propojeni'].includes(sub)) st.section = sub;
     if (!ui.pwaActionHandled) {
       ui.pwaActionHandled = true;
       const act = new URLSearchParams(location.search).get('action');
