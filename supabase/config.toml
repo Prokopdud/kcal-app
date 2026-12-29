@@ -1,0 +1,8 @@
+project_id = "kcal-app"
+
+# Obe funkce si volajiciho overuji samy (token zdroje, prihlaseni uzivatele nebo cron tajemstvi).
+[functions.link-ingest]
+verify_jwt = false
+
+[functions.link-calendar]
+verify_jwt = false

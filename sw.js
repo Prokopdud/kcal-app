@@ -1,5 +1,5 @@
 /* Offline Service Worker pro Kcal + Osobni aplikaci 2027 */
-const CACHE_NAME = 'prokop-os2027-v7';
+const CACHE_NAME = 'prokop-os2027-v10';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -17,7 +17,10 @@ const CORE_ASSETS = [
   './os2027/os2027-edit.css?v=1',
   './os2027/os2027-edit-core.js?v=1',
   './os2027/os2027-edit.js?v=1',
-  './os2027/os2027.js?v=7',
+  './os2027/os2027-link.css?v=1',
+  './os2027/os2027-link-core.js?v=1',
+  './os2027/os2027-link.js?v=1',
+  './os2027/os2027.js?v=8',
   './os2027/os2027-pages.css?v=1',
   './os2027/os2027-pages-core.js?v=1',
   './os2027/os2027-pages-store.js?v=1',
