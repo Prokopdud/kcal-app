@@ -13,8 +13,8 @@ const CORE_ASSETS = [
   './data.js?v=9',
   './app.js?v=12',
   './os2027/os2027-ics.js?v=5',
-  './os2027/os2027-data.js?v=5',
-  './os2027/os2027.js?v=5',
+  './os2027/os2027-data.js?v=5r',
+  './os2027/os2027.js?v=5r',
   './icon-192.png',
 ];
 
