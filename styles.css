@@ -845,3 +845,10 @@ body {
   font-size: 10.5px;
   min-width: 0;
 }
+
+/* iOS: zadne samovolne priblizeni pri psani ani pri rychlem klepani. Priblizeni dvema prsty zustava. */
+html, body { touch-action: manipulation; }
+:where(button, a, label, summary, [role="button"], [role="checkbox"], [role="tab"], [data-os-top3], [data-os-area], [data-os-dot], [data-os-exam], [data-os-now-act], [data-os-plan-done], [data-os-open-rev-date]) { touch-action: manipulation; }
+input, select, textarea, [contenteditable="true"] { font-size: max(16px, 1rem) !important; }
+.count-step input { font-size: 26px !important; }
+#screen-fitko .fk-work-top input { font-size: 18px !important; }

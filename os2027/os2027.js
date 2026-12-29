@@ -263,7 +263,7 @@
     const bg = isPaper ? '#F3ECE0' : st.theme === 'mission' ? '#0D0F14' : '#0A1628';
     const gridCol = isPaper ? 'rgba(68,52,34,0.16)' : 'rgba(255,255,255,0.12)';
     const textCol = isPaper ? '#1C1917' : '#F3F6FB';
-    const areas = (st.areas || []).slice(0, 6);
+    const areas = (st.areas || []).slice();
     const cx = 300;
     const cy = 176;
     const maxR = 94;
@@ -331,8 +331,13 @@
       { x: 444, y: 204, cx1: 342, cy1: 218, cx2: 394, cy2: 210 },
     ];
 
-    const nodesHtml = areas.slice(0, 6).map((a, idx) => {
-      const p = slots[idx] || slots[0];
+    const nodesHtml = areas.map((a, idx) => {
+      const p = areas.length <= 6 ? (slots[idx] || slots[0]) : (() => {
+        const ang = Math.PI * (1.08 + (0.84 * idx) / Math.max(1, areas.length - 1));
+        const rad = idx % 2 ? 150 : 215;
+        const x = 300 + Math.cos(ang) * rad * 1.15, y = 230 + Math.sin(ang) * rad * 0.8;
+        return { x, y, cx1: 300 + (x - 300) * 0.3, cy1: 190, cx2: x, cy2: y + 40 };
+      })();
       const pct = data().areaProgress(a);
       const anki = data().ankiColorForPct(pct);
       const selected = st.selectedArea === a.id;
@@ -1148,7 +1153,7 @@
         </div>
       `;
     } else if (ui.reviewTab === 'wrapped') {
-      const wrapped = ics().computeMonthlyWrapped(st.dailyReviews || {}, st.habits || [], ui.wrappedMonth);
+      const wrapped = ics().computeMonthlyWrapped(st.dailyReviews || {}, root.OS2027EditCore ? root.OS2027EditCore.habitsWithArchive(st) : (st.habits || []), ui.wrappedMonth);
       tabBody = `
         <div class="os-wrapped-card">
           <div class="os-card-head">
@@ -1157,7 +1162,7 @@
               <h3 class="os-h2">Měsíční Wrapped (${esc(wrapped.yearMonth)})</h3>
             </div>
             <div class="os-row" style="gap:6px">
-              <input class="os-input" id="os-wrapped-month" type="month" value="${esc(ui.wrappedMonth)}" style="width:142px;padding:5px 8px;font-size:12.5px" />
+              <input class="os-input" id="os-wrapped-month" type="month" value="${esc(ui.wrappedMonth)}" style="width:170px;padding:5px 8px" />
               <button type="button" class="os-btn sm primary" data-os-action="copy-wrapped">Kopírovat shrnutí</button>
             </div>
           </div>
@@ -1182,7 +1187,7 @@
               </div>
               <div class="os-row" style="gap:4px">
                 <button type="button" class="os-btn sm" data-os-rev-shift="-1" aria-label="Předchozí den">‹</button>
-                <input class="os-input" id="os-rev-date" type="date" value="${esc(draft.datum)}" style="width:136px;padding:5px 8px;font-size:12.5px" />
+                <input class="os-input" id="os-rev-date" type="date" value="${esc(draft.datum)}" style="width:160px;padding:5px 8px" />
                 <button type="button" class="os-btn sm" data-os-rev-shift="1" aria-label="Další den">›</button>
               </div>
             </div>
@@ -1198,7 +1203,7 @@
               </div>
               <div class="os-row" style="justify-content:space-between;margin-top:4px">
                 <span class="os-meta">7d dluh: <strong>${sleepDebt.debtHours >= 0 ? '+' : ''}${fmtCzechDecimal(sleepDebt.debtHours)} h</strong> · Usnout: <strong>${sleepDebt.recommendedBedtime}</strong></span>
-                <label class="os-meta" style="display:inline-flex;align-items:center;gap:4px">Budík <input class="os-input" id="os-wake-time" type="time" value="${esc(st.wakeTime || '07:00')}" style="width:86px;padding:3px 6px;font-size:11.5px" /></label>
+                <label class="os-meta" style="display:inline-flex;align-items:center;gap:4px">Budík <input class="os-input" id="os-wake-time" type="time" value="${esc(st.wakeTime || '07:00')}" style="width:112px;padding:3px 6px" /></label>
               </div>
             </div>
 
@@ -1381,10 +1386,12 @@
       }
     }
 
+    if (root.OS2027EditCore) root.OS2027EditCore.ensureBlocks(st);
     const order = (st.blockOrder || ['dnesHero', 'visual', 'widgets', 'goals', 'matrix', 'now']).filter((b) => !(st.hiddenBlocks || []).includes(b));
 
     const blocksHtml = order.map((bId, idx) => {
       const ctrl = renderBlockControls(bId, idx, order.length);
+      if (root.OS2027Edit && root.OS2027Edit.isOwnBlock(st, bId)) return root.OS2027Edit.renderOwnBlock(st, bId, ctrl);
 
       if (bId === 'morning') {
         const today = todayIsoLocal();
@@ -1688,7 +1695,7 @@
           </div>
         </div>
       `;
-    }).join('');
+    }).map((html, i) => html.replace('<div class="', '<div data-oe-block="' + esc(order[i]) + '" class="')).join('');
 
     const containerCls = st.layout === 'bento' ? 'os-blocks-bento' : 'os-stack';
     return `
@@ -1765,7 +1772,9 @@
   function renderStudySection(st) {
     const cardsDone = st.anatomyCardsDone || 0;
     const pct = Math.min(100, Math.round((cardsDone / 1658) * 100));
-    const pages = data().EXISTING_PAGES.filter((p) => ui.catalogFilter === 'Vše' || p.cat === ui.catalogFilter);
+    const allPages = root.OS2027EditCore ? root.OS2027EditCore.pages(st, data().EXISTING_PAGES) : data().EXISTING_PAGES;
+    const examList = root.OS2027EditCore ? root.OS2027EditCore.exams(st, data().EXAM_SCHEDULE) : data().EXAM_SCHEDULE;
+    const pages = allPages.filter((p) => ui.catalogFilter === 'Vše' || p.cat === ui.catalogFilter);
     return `
       <div class="os-grid-equal">
         <div class="os-card">
@@ -1778,7 +1787,7 @@
             <button type="button" class="os-btn sm" data-os-anat="100">+100 karet</button>
           </div>
           <div style="display:flex;flex-direction:column;gap:8px">
-            ${data().EXAM_SCHEDULE.map((ex) => {
+            ${examList.map((ex) => {
               const done = (st.doneExams || []).includes(ex.id);
               return `<div class="os-check-row ${done ? 'done' : ''}" data-os-exam="${esc(ex.id)}">
                 <div style="display:flex;align-items:center;gap:10px"><span class="os-circle">${done ? '✓' : ''}</span><div style="font-size:13px;font-weight:700">${esc(ex.date)} · ${esc(ex.title)}</div></div>
@@ -1787,12 +1796,12 @@
           </div>
         </div>
         <div class="os-card">
-          <div class="os-card-head"><h3 class="os-h2">Testy a kvízy (14 Pages bez Studovny)</h3></div>
+          <div class="os-card-head"><h3 class="os-h2">Testy a kvízy (${allPages.length})</h3></div>
           <div class="os-seg" style="margin-bottom:10px">
             ${['Vše', 'Kvízy', 'Anatomie', 'Plán'].map((c) => `<button type="button" class="os-seg-btn ${ui.catalogFilter === c ? 'active' : ''}" data-os-cat="${c}">${c}</button>`).join('')}
           </div>
           <div style="display:flex;flex-direction:column;gap:7px">
-            ${pages.map((p) => `<a class="os-check-row" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span style="font-size:13px;font-weight:600">${esc(p.title)}</span><span class="os-badge">${esc(p.cat)}</span></a>`).join('')}
+            ${pages.map((p) => `<a class="os-check-row" data-oe-page="${esc(p.id || '')}" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span style="font-size:13px;font-weight:600">${esc(p.title)}</span><span class="os-badge">${esc(p.cat)}</span></a>`).join('')}
           </div>
         </div>
       </div>
@@ -1930,6 +1939,7 @@
     `;
 
     bindEvents(el);
+    if (root.OS2027Edit) root.OS2027Edit.enhance(el, ui);
     if (scroller) scroller.scrollTop = prevScroll;
     if (prevScore !== score) animateScoreNumber(prevScore, score);
   }
@@ -2433,7 +2443,7 @@
             showIsland('Staženo ' + ws.weekId + '.md');
           }
         } else if (act === 'copy-wrapped') {
-          const w = ics().computeMonthlyWrapped(st.dailyReviews || {}, st.habits || [], ui.wrappedMonth);
+          const w = ics().computeMonthlyWrapped(st.dailyReviews || {}, root.OS2027EditCore ? root.OS2027EditCore.habitsWithArchive(st) : (st.habits || []), ui.wrappedMonth);
           if (navigator.clipboard) { void navigator.clipboard.writeText(w.summaryText); showIsland('Měsíční Wrapped zkopírován'); }
         } else if (act === 'sync-cloud') {
           void data().syncNow().then((ok) => {
