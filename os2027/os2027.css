@@ -363,7 +363,7 @@
 .os-btn.danger { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.34); color: #f87171; }
 
 .os-input, .os-textarea {
-  font-size: max(15px, 0.95rem);
+  font-size: max(16px, 1rem);
   padding: 9px 12px;
   border-radius: 12px;
   border: 1px solid var(--os-border);
