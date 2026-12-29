@@ -10,12 +10,14 @@
     { level: 3, key: 'blue', label: 'Snadné (Anki)', color: '#3b82f6' },
   ];
 
+  // Terminy podle Google Kalendare (provereno 29. 12. 2026)
   const EXAM_SCHEDULE = [
-    { id: 'ex-1', date: 'Po 4. 1.', title: '10:00 Zápočet biochemie · 15:00 Angličtina test' },
-    { id: 'ex-2', date: 'Út 5. 1.', title: '10:00 Biochemie (opravný) · 13:00 Etika' },
-    { id: 'ex-3', date: 'St 6. 1.', title: '13:00 Anatomie zápočet · 15:00 Chemie (třetí)' },
-    { id: 'ex-4', date: 'Čt 7. 1.', title: '09:00 Zápočet ošetřovatelství' },
-    { id: 'ex-5', date: 'So 9. 1.', title: '09:00 Zkouška z anatomie (hlavní vrchol)' },
+    { id: 'cal-20270104-biochem', date: 'Po 4. 1.', title: '10:00 Zápočet biochemie' },
+    { id: 'cal-20270104-english', date: 'Po 4. 1.', title: '15:00 Zápočtový test angličtina' },
+    { id: 'cal-20270104-massage', date: 'Po 4. 1.', title: '16:00 Zkouška z masáží' },
+    { id: 'cal-20270105-management', date: 'Út 5. 1.', title: '15:00 Zápočet management' },
+    { id: 'cal-20270106-ethics', date: 'St 6. 1.', title: '16:00 Zkouška z etiky' },
+    { id: 'cal-20270111-anatomy', date: '11. až 15. 1.', title: 'Termíny zkoušek z anatomie' },
   ];
 
   const EXISTING_PAGES = [
@@ -53,7 +55,7 @@
       streakFreezes: {}, // { '2026-12': ['2026-12-27'] } max 2 za mesic
       weeklyReflections: {}, // { '2026-W52': { worked: '', improve: '' } }
       milestones: [
-        { id: 'ms-anat', title: 'Zkoušky Anatomie FBMI', date: '2027-01-04', readiness: 68 },
+        { id: 'ms-anat', title: 'Termíny zkoušek z anatomie', date: '2027-01-11', readiness: 68 },
         { id: 'ms-med', title: 'Přijímačky na medicínu 2027', date: '2027-06-15', readiness: 42 },
         { id: 'ms-sum', title: 'Letní prázdniny / cíl formy 2027', date: '2027-07-01', readiness: 55 },
       ],
@@ -80,7 +82,7 @@
 
       // 2027 Goals with orange progress bars
       goals2027: [
-        { id: 'g1', title: 'Anatomie zkouška 9. 1.', current: 65, target: 100, unit: '%', step: 5 },
+        { id: 'g1', title: 'Termíny zkoušek z anatomie 11. až 15. 1.', current: 65, target: 100, unit: '%', step: 5 },
         { id: 'g2', title: 'Začít pravidelně běhat', current: 8, target: 30, unit: 'km', step: 3 },
         { id: 'g3', title: 'Malování a psaní básniček', current: 4, target: 12, unit: 'děl', step: 1 },
         { id: 'g4', title: 'Přečíst knihu v roce 2027', current: 95, target: 300, unit: 'str.', step: 15 },
@@ -112,7 +114,7 @@
           shortLabel: 'Anatomie',
           label: 'Anatomie a FBMI',
           level: 4,
-          nextGoal: 'Zápočet 6. 1. a zkouška 9. 1. 2027',
+          nextGoal: 'Termíny zkoušek 11. až 15. 1. 2027',
           skills: [
             { id: 'a1', text: 'Klouby HK a DK', mastery: 3 },
             { id: 'a2', text: 'Svaly hrudníku a HK', mastery: 2 },
@@ -234,13 +236,40 @@
     return Math.min(100, Math.max(0, Math.round(weighted * 100)));
   }
 
+  function correctSavedExamDates(st) {
+    if (!st || typeof st !== 'object') return st;
+    if (Array.isArray(st.milestones)) {
+      st.milestones.forEach((m) => {
+        if (m && m.id === 'ms-anat' && m.title === 'Zkoušky Anatomie FBMI' && m.date === '2027-01-04') {
+          m.title = 'Termíny zkoušek z anatomie';
+          m.date = '2027-01-11';
+        }
+      });
+    }
+    if (Array.isArray(st.goals2027)) {
+      st.goals2027.forEach((g) => {
+        if (g && g.id === 'g1' && g.title === 'Anatomie zkouška 9. 1.') {
+          g.title = 'Termíny zkoušek z anatomie 11. až 15. 1.';
+        }
+      });
+    }
+    if (Array.isArray(st.areas)) {
+      st.areas.forEach((a) => {
+        if (a && a.id === 'anatomie' && a.nextGoal === 'Zápočet 6. 1. a zkouška 9. 1. 2027') {
+          a.nextGoal = 'Termíny zkoušek 11. až 15. 1. 2027';
+        }
+      });
+    }
+    return st;
+  }
+
   function loadLocal() {
     const def = createDefaultState();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return def;
       const parsed = JSON.parse(raw);
-      return Object.assign(def, parsed);
+      return correctSavedExamDates(Object.assign(def, parsed));
     } catch (_e) {
       return def;
     }
@@ -316,7 +345,7 @@
         .eq('user_id', api.userId)
         .maybeSingle();
       if (error || !data || !data.payload) { cloudStatus = 'local'; return false; }
-      state = Object.assign(createDefaultState(), data.payload);
+      state = correctSavedExamDates(Object.assign(createDefaultState(), data.payload));
       cloudStatus = 'synced';
       saveLocal();
       return true;
