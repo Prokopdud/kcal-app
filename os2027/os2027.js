@@ -1706,6 +1706,7 @@
     const containerCls = st.layout === 'bento' ? 'os-blocks-bento' : 'os-stack';
     return `
       ${renderEditStudioPanel(st)}
+      ${root.OS2027Look ? root.OS2027Look.renderLook(st, score) : ''}
       <div class="${containerCls}">${blocksHtml}</div>
     `;
   }
@@ -1946,6 +1947,7 @@
 
     bindEvents(el);
     if (root.OS2027Edit) root.OS2027Edit.enhance(el, ui);
+    if (root.OS2027Look) root.OS2027Look.enhance(el, ui);
     if (scroller) scroller.scrollTop = prevScroll;
     if (prevScore !== score) animateScoreNumber(prevScore, score);
   }
