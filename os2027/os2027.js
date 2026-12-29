@@ -807,7 +807,7 @@
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
 
-    if (!list.length) return '<p class="os-meta">Zatím nejsou uložena žádná denní review.</p>';
+    if (!list.length) return '<p class="os-meta">Zatím nejsou uložena žádná denní review.' + (data().signedIn ? '' : ' Přihlaste se a načtou se vaše uložená review.') + '</p>';
 
     function xFor(i) {
       if (list.length === 1) return padL + plotW / 2;
@@ -1061,13 +1061,18 @@
     `;
   }
 
+  function renderReviewSignInHint() {
+    if (data().signedIn) return '';
+    return '<div class="os-card" id="os-review-signin"><p class="os-meta">Denní review se načítají až po přihlášení. <a href="./" style="color:inherit;font-weight:700">Přihlásit se</a></p></div>';
+  }
+
   function renderDailyReviewSection(st) {
     const draft = getReviewDraft(st);
     if (draft.datum === todayIsoLocal() && hasGymWorkoutToday(st)) draft.trenink = 1;
     const list = getReviewsInRange(st);
     const ranges = [7, 14, 30];
     const sleepHist = list.map((r) => Number(r.spanek) || 0).filter((n) => n > 0);
-    const sleepDebt = ics().computeSleepDebt(sleepHist.length ? sleepHist : (st.sleepHistory || []), st.sleepGoal || 8, st.wakeTime || '07:00');
+    const sleepDebt = ics().computeSleepDebt(sleepHist, st.sleepGoal || 8, st.wakeTime || '07:00');
 
     const scaleBtns = (field, cur) => [1,2,3,4,5,6,7,8,9,10].map((n) => `
       <button type="button" class="os-scale-btn ${Number(cur) === n ? 'active' : ''}" data-os-rev-scale="${field}:${n}">${n}</button>
@@ -1296,6 +1301,7 @@
           <button type="button" class="os-seg-btn ${ui.reviewTab === 'historie' ? 'active' : ''}" data-os-rev-tab="historie">Historie</button>
           <button type="button" class="os-seg-btn ${ui.reviewTab === 'wrapped' ? 'active' : ''}" data-os-rev-tab="wrapped">Wrapped</button>
         </div>
+        ${renderReviewSignInHint()}
         ${tabBody}
       </div>
     `;
@@ -2548,7 +2554,14 @@
       }
     }
     render();
-    void data().loadCloud().then((changed) => { if (changed) render(); });
+    const draftDay = ui.reviewDraft && ui.reviewDraft.datum;
+    const hadDraftDay = Boolean(draftDay && (st.dailyReviews || {})[draftDay]);
+    void data().loadCloud().then((changed) => {
+      if (!changed) return;
+      const d = ui.reviewDraft && ui.reviewDraft.datum;
+      if (d && (data().state.dailyReviews || {})[d] && !(hadDraftDay && d === draftDay)) ui.reviewDraft = null;
+      render();
+    });
   }
 
   document.addEventListener('kcal-data', () => {

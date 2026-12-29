@@ -104,8 +104,8 @@ test('buildWeeklyReviewMarkdown generuje tydenni souhrn bez dlouhych pomlcek', (
     workouts: 3,
     ankiDays: 6,
     habitsPct: 82,
-    bestDay: '2026-12-20 (nálada 7)',
-    worstDay: '2026-12-18 (nálada 4)',
+    bestDay: '2000-01-02 (nálada 8)',
+    worstDay: '2000-01-01 (nálada 3)',
   }, { worked: 'Pravidelné Anki ráno.', improve: 'Chodit spát dřív.' });
   assert.ok(md.includes('typ: tydenni-review'));
   assert.ok(md.includes('tyden: 2026-W52'));
@@ -116,9 +116,9 @@ test('buildWeeklyReviewMarkdown generuje tydenni souhrn bez dlouhych pomlcek', (
 
 test('computeCorrelations pocita prumery pro trenink, spanek a travu', () => {
   const corr = computeCorrelations({
-    '2026-12-18': { datum: '2026-12-18', spanek: 7.0, trenink: 0, trava: 0, nalada: 5, energie: 5, stres: 6 },
-    '2026-12-19': { datum: '2026-12-19', spanek: 8.5, trenink: 1, trava: 1, nalada: 8, energie: 8, stres: 3 },
-    '2026-12-20': { datum: '2026-12-20', spanek: 9.0, trenink: 1, trava: 0, nalada: 9, energie: 8, stres: 2 },
+    '2000-01-01': { datum: '2000-01-01', spanek: 7.0, trenink: 0, trava: 0, nalada: 5, energie: 5, stres: 6 },
+    '2000-01-02': { datum: '2000-01-02', spanek: 8.5, trenink: 1, trava: 1, nalada: 8, energie: 8, stres: 3 },
+    '2000-01-03': { datum: '2000-01-03', spanek: 9.0, trenink: 1, trava: 0, nalada: 9, energie: 8, stres: 2 },
   });
   assert.equal(corr.training.yes.n, 2);
   assert.equal(corr.training.yes.mood, 8.5);
@@ -146,11 +146,58 @@ test('evaluateHabitWeek podporuje frekvencni navyky a Streak Freeze', () => {
 
 test('computeMonthlyWrapped shrnuje mesic bez dlouhych pomlcek', () => {
   const w = computeMonthlyWrapped({
-    '2026-12-18': { datum: '2026-12-18', spanek: 9, trenink: 0, nalada: 4, kroky: 3500, anki: true },
-    '2026-12-20': { datum: '2026-12-20', spanek: 8.5, trenink: 1, nalada: 7, kroky: 6000, anki: true },
-  }, [{ id: 'h1', paused: false, days: [1, 1, 1, 0, 1, 1, 0] }], '2026-12');
+    '2000-01-01': { datum: '2000-01-01', spanek: 7, trenink: 0, nalada: 3, kroky: 4000, anki: true },
+    '2000-01-02': { datum: '2000-01-02', spanek: 8, trenink: 1, nalada: 8, kroky: 5500, anki: true },
+  }, [{ id: 'h1', paused: false, days: [1, 1, 1, 0, 1, 1, 0] }], '2000-01');
   assert.equal(w.workouts, 1);
   assert.equal(w.totalSteps, 9500);
   assert.equal(w.bestStreak, 3);
   assert.ok(!w.summaryText.includes('\u2014'));
+});
+
+function loadData(store, api) {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const window = { KcalApp: api };
+  const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'os2027-data.js'), 'utf8'), { window, localStorage, setTimeout: () => 0, clearTimeout() {} });
+  return window.OS2027Data;
+}
+
+function fakeCloud(payload, fail) {
+  const db = { payload, writes: 0 };
+  const client = { from: () => ({
+    select: () => ({ eq: () => ({ maybeSingle: async () => (fail ? { error: {} } : { data: db.payload ? { payload: JSON.parse(JSON.stringify(db.payload)) } : null }) }) }),
+    upsert: async (row) => { db.writes++; db.payload = JSON.parse(JSON.stringify(row.payload)); return {}; },
+  }) };
+  return { db, api: { preview: false, client, userId: 'u1' } };
+}
+
+const rv = (datum, nalada) => ({ datum, nalada });
+
+test('vychozi stav nema zadna denni review a ulozena lokalni zustanou', () => {
+  assert.equal(Object.keys(loadData({}).state.dailyReviews).length, 0);
+  const store = { 'prokop-os2027-v3': JSON.stringify({ dailyReviews: { '2000-01-01': rv('2000-01-01', 5) } }) };
+  assert.equal(loadData(store).state.dailyReviews['2000-01-01'].nalada, 5);
+});
+
+test('po prihlaseni se denni review slouci s cloudem po dnech', async () => {
+  const store = { 'prokop-os2027-v3': JSON.stringify({ dailyReviews: { '2000-01-01': rv('2000-01-01', 5), '2000-01-02': rv('2000-01-02', 2) } }) };
+  const { db, api } = fakeCloud({ dailyReviews: { '2000-01-02': rv('2000-01-02', 6), '2000-01-03': rv('2000-01-03', 7) } });
+  const d = loadData(store, api);
+  await d.syncNow();
+  assert.deepEqual(Object.keys(db.payload.dailyReviews).sort(), ['2000-01-01', '2000-01-02', '2000-01-03']);
+  assert.equal(db.payload.dailyReviews['2000-01-02'].nalada, 6);
+  d.saveDailyReview('2000-01-02', rv('2000-01-02', 9));
+  await d.syncNow();
+  assert.equal(db.payload.dailyReviews['2000-01-02'].nalada, 9);
+  d.resetToDefault();
+  assert.equal(Object.keys(d.state.dailyReviews).length, 3);
+});
+
+test('chyba pri nacteni cloudu nic neprepise', async () => {
+  const { db, api } = fakeCloud({ dailyReviews: { '2000-01-01': rv('2000-01-01', 5) } }, true);
+  await loadData({}, api).syncNow();
+  assert.equal(db.writes, 0);
 });
