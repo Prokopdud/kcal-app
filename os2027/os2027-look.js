@@ -97,7 +97,7 @@
     const doy = dayOfYear(now);
     const total = daysInYear(now.getFullYear());
     const hour = now.getHours();
-    const greet = hour < 10 ? 'Dobré ráno.' : hour < 18 ? 'Dobrý den.' : 'Dobrý večer.';
+    const greet = hour < 5 ? 'Dobrou noc.' : hour < 10 ? 'Dobré ráno.' : hour < 18 ? 'Dobrý den.' : 'Dobrý večer.';
     const top = st.top3 || [];
     return `<section class="lk-hero">
       <div class="lk-hero-main">
@@ -119,13 +119,23 @@
     const today = iso(new Date());
     const habits = (st.habits || []).filter((h) => !h.paused);
     const planner = st.planner || [];
-    return panel('▦', 'TÝDEN ' + isoWeek(new Date()), 'klepněte na den', `<div class="lk-week">${dates.map((d, i) => {
+    return panel('▦', 'TÝDEN ' + isoWeek(new Date()), 'splněné návyky po dnech', `<div class="lk-week-scroll"><div class="lk-week">${dates.map((d, i) => {
       const di = iso(d);
       const blocks = habits.filter((h) => (h.days || [])[i]).map((h) => `<div class="lk-block lit">${esc(h.title)}</div>`);
-      if (di === today) planner.forEach((p) => blocks.push(`<div class="lk-block plan ${((st.donePlanner || []).includes(p.id)) ? 'lit' : ''}">${esc(p.title)}${p.time ? `<small>${esc(p.time)}</small>` : ''}</div>`));
       return `<div class="lk-day ${di === today ? 'today' : ''} ${ui.day === i ? 'sel' : ''}" data-lk-day="${i}"><div class="lk-day-name">${DAYS[i]}</div><div class="lk-day-num">${d.getDate()}</div><div class="lk-day-blocks">${blocks.join('') || '<div class="lk-block empty"></div>'}</div></div>`;
-    }).join('')}</div>${ui.day != null ? dayDetail(st, ui.day) : ''}`);
+    }).join('')}</div></div>${ui.day != null ? dayDetail(st, ui.day) : ''}${todayPlan(st)}`);
   }
+  function todayPlan(st) {
+    const planner = st.planner || [];
+    if (!planner.length) return '';
+    const e = st.energy == null ? 65 : st.energy;
+    const rows = planner.map((p) => {
+      const done = (st.donePlanner || []).includes(p.id);
+      return `<div class="lk-row ${done ? 'done' : ''}"><span class="os-circle">${done ? '✓' : ''}</span><span class="lk-row-title">${p.time ? esc(p.time) + ' · ' : ''}${esc(p.title)}</span><span class="lk-row-tail"><em>${esc(p.duration || '')}</em></span></div>`;
+    }).join('');
+    return `<div style="margin-top:12px"><div class="lk-panel-head"><span class="lk-ico">◷</span><h3>DNEŠNÍ PLÁN</h3><span class="lk-right">energie ${e} %</span></div><div class="lk-list">${rows}</div><button type="button" class="lk-back" style="margin-top:10px" data-os-sec="dnes">Otevřít plán dne ›</button></div>`;
+  }
+
   function dayDetail(st, i) {
     const d = weekDates()[i];
     const habits = (st.habits || []).filter((h) => !h.paused);
@@ -180,6 +190,13 @@
     }).join('')}</div>`;
   }
 
+  function yearLabel() {
+    const now = new Date();
+    if (now.getFullYear() === 2027) return 'den ' + dayOfYear(now) + ' z ' + daysInYear(2027);
+    if (now.getFullYear() < 2027) { const d = Math.ceil((new Date(2027, 0, 1) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000); return 'začíná za ' + d + (d === 1 ? ' den' : d < 5 ? ' dny' : ' dní'); }
+    return 'rok 2027 skončil';
+  }
+
   function yearHeat(st, score) {
     const y = new Date().getFullYear() === 2027 ? 2027 : 2027;
     const total = daysInYear(y);
@@ -208,7 +225,7 @@
         </div>
       </section>`;
     } else if (ui.rokView === 'ukoly') {
-      body = panel('≡', 'SEZNAM', habits.filter((h) => !((h.days || [])[(new Date().getDay() + 6) % 7])).length + ' dnes otevřených', habitRows(st, habits) + '<p class="lk-hint">Přejetím doleva smažete, klepnutím na název ho přepíšete.</p>')
+      body = panel('≡', 'SEZNAM', habits.filter((h) => !((h.days || [])[(new Date().getDay() + 6) % 7])).length + ' dnes otevřených', habitRows(st, habits) + '<p class="lk-hint">Klepnutím označíte dnešek. Upravovat, mazat a řadit lze v matici návyků níže.</p>')
         + panel('◎', 'CÍLE 2027', (st.goals2027 || []).length + ' cílů', goalsGrid(st));
     } else {
       const ms = st.milestones || [];
@@ -217,7 +234,7 @@
         <div class="lk-panel lk-stat"><span class="os-micro">TOP 3</span><div class="lk-stat-num">${top.filter((x) => x.done).length}<small>/${top.length}</small></div><span class="os-meta">hotovo</span></div>
         <div class="lk-panel lk-stat"><span class="os-micro">NÁVYKY</span><div class="lk-stat-num">${habits.filter((h) => (h.days || [])[(new Date().getDay() + 6) % 7]).length}<small>/${habits.length}</small></div><span class="os-meta">dnes splněno</span></div>
         <div class="lk-panel lk-stat"><span class="os-micro">MILNÍKY</span><div class="lk-stat-num">${ms.length}</div><span class="os-meta">${ms.length ? 'nejbližší ' + esc([...ms].sort((a, b) => String(a.date).localeCompare(String(b.date)))[0].title) : 'žádné'}</span></div>
-      </div>` + panel('▦', 'ROK 2027', 'den ' + (new Date().getFullYear() === 2027 ? dayOfYear(new Date()) : new Date().getFullYear() < 2027 ? 0 : 365) + ' z ' + daysInYear(2027), yearHeat(st, score));
+      </div>` + panel('▦', 'ROK 2027', yearLabel(), yearHeat(st, score));
     }
     return `<div class="lk-seg" role="tablist" aria-label="Pohled na rok">${seg}</div><div class="lk-stack">${body}</div>`;
   }
