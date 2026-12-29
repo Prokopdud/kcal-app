@@ -1,0 +1,30 @@
+.lk-screen .os-card-head { gap: 8px; align-items: flex-start; flex-wrap: nowrap; }
+.lk-screen .os-card-head > div { min-width: 0; }
+.lk-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lk-card .os-card-head { margin-bottom: 0; }
+.lk-pill { flex-shrink: 0; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--os-border); white-space: nowrap; }
+.lk-connected { color: #10b981; border-color: #10b981; }
+.lk-waiting { color: var(--os-muted); }
+.lk-error { color: #ef4444; border-color: #ef4444; }
+.lk-note { margin: 8px 0 0; font-weight: 700; font-size: 13px; }
+.lk-help summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--os-muted); }
+.lk-help ol, .lk-help p { font-size: 13px; line-height: 1.5; margin: 6px 0 0; }
+.lk-help ol { padding-left: 18px; }
+.lk-help code, .lk-token code { word-break: break-all; font-size: 12px; }
+.lk-token { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--os-accent); border-radius: 12px; }
+.lk-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lk-form { display: flex; gap: 6px; flex-wrap: wrap; }
+.lk-form .os-input { flex: 1; min-width: 160px; }
+.lk-conf { padding: 8px 0; border-top: 1px solid var(--os-border); }
+.lk-conf-t { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+.lk-conf .os-btn { white-space: normal; text-align: left; }
+.lk-review { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.lk-review > .os-btn { align-self: flex-start; }
+.lk-badges { gap: 4px; }
+.lk-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.lk-acts label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lk-plan-t { font-size: 13.5px; font-weight: 700; margin-top: 4px; }
+.lk-plan .os-btn { margin-top: 8px; }
+.lk-anki { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.lk-goal, .lk-tree { margin-top: 4px; }
+.lk-screen input, .lk-review input { font-size: 16px; }
