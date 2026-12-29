@@ -99,11 +99,7 @@
       // Denni review podle Obsidian sablony (01 Atlas/Sablony/Denni review.md)
       reviewRange: 14,
       reviewDate: new Date().toISOString().slice(0, 10),
-      dailyReviews: {
-        '2026-12-18': { datum: '2026-12-18', spanek: 9, trenink: 0, trava: 0, nalada: 4, energie: 5, stres: 4, kroky: 3500, kcal: 2600, anki: true, ankiCards: 65, poznamka: '' },
-        '2026-12-20': { datum: '2026-12-20', spanek: 8.5, trenink: 1, trava: 1, nalada: 7, energie: 7, stres: 4, kroky: 6000, kcal: 3200, anki: true, ankiCards: 80, poznamka: '' },
-        '2026-12-26': { datum: '2026-12-26', spanek: 10, trenink: 0, trava: 0, nalada: 6, energie: 5, stres: 3, kroky: 4800, kcal: 2700, anki: true, ankiCards: 73, poznamka: 'Anki Anatomie: +27 nových karet (21 áčkových), celkem 73 opakování.' },
-      },
+      dailyReviews: {},
 
       // 6 life areas -> perfect hexagon for TĚLO & MYSL Radar + Growth Tree + Multi-Sisyphus
       areas: [
@@ -234,13 +230,53 @@
     return Math.min(100, Math.max(0, Math.round(weighted * 100)));
   }
 
+  function reviewMap(v) {
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  }
+
+  function stableJson(v) {
+    if (v === undefined) return undefined;
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']';
+    return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}';
+  }
+
+  const sameReview = (a, b) => stableJson(a) === stableJson(b);
+
+  // Slouceni dennich review po dnech. Bez zakladu se nic nezahodi a pri shode dne vyhrava cloud.
+  function mergeReviews(local, cloud, base) {
+    const L = reviewMap(local);
+    const C = reviewMap(cloud);
+    const out = {};
+    const days = new Set([...Object.keys(L), ...Object.keys(C), ...Object.keys(base || {})]);
+    for (const d of days) {
+      let v;
+      if (!base) v = C[d] !== undefined ? C[d] : L[d];
+      else if (sameReview(L[d], base[d])) v = C[d];
+      else if (sameReview(C[d], base[d])) v = L[d];
+      else v = L[d] !== undefined ? L[d] : C[d];
+      if (v !== undefined) out[d] = v;
+    }
+    return out;
+  }
+
+  const SYNC_KEY = STORAGE_KEY + '-reviews-sync';
+  function readSync() {
+    try { return JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (_e) { return null; }
+  }
+  function writeSync(userId, reviews) {
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify({ userId, base: reviewMap(reviews) })); } catch (_e) {}
+  }
+
   function loadLocal() {
     const def = createDefaultState();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return def;
       const parsed = JSON.parse(raw);
-      return Object.assign(def, parsed);
+      const st = Object.assign(def, parsed);
+      st.dailyReviews = reviewMap(st.dailyReviews);
+      return st;
     } catch (_e) {
       return def;
     }
@@ -249,6 +285,9 @@
   let state = loadLocal();
   let syncTimer = null;
   let cloudStatus = 'local'; // local | syncing | synced
+  let loadedFor = null;
+  let cloudQueue = Promise.resolve();
+  const queued = (fn) => (cloudQueue = cloudQueue.then(fn, fn));
 
   function saveLocal() {
     try {
@@ -256,17 +295,26 @@
     } catch (_e) {}
   }
 
-  async function saveCloud() {
+  function saveCloud() { return queued(pushCloud); }
+
+  async function pushCloud() {
     const api = root.KcalApp;
     if (!api || api.preview || !api.client || !api.userId) {
       cloudStatus = 'local';
       return false;
     }
+    if (loadedFor !== api.userId) {
+      await pullCloud();
+      if (loadedFor !== api.userId) { cloudStatus = 'local'; return false; }
+    }
     try {
       cloudStatus = 'syncing';
+      const userId = api.userId;
+      const sent = JSON.parse(JSON.stringify(reviewMap(state.dailyReviews)));
       const { error } = await api.client
         .from(CLOUD_TABLE)
-        .upsert({ user_id: api.userId, payload: state, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+        .upsert({ user_id: userId, payload: state, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+      if (!error) writeSync(userId, sent);
       cloudStatus = error ? 'local' : 'synced';
       return !error;
     } catch (_e) {
@@ -306,20 +354,42 @@
     syncTimer = setTimeout(() => { void saveCloud(); }, 500);
   }
 
-  async function loadCloud() {
+  function loadCloud() {
+    return queued(async () => {
+      const r = await pullCloud();
+      if (r === 'push') void saveCloud();
+      return r === true || r === 'push';
+    });
+  }
+
+  async function pullCloud() {
     const api = root.KcalApp;
     if (!api || api.preview || !api.client || !api.userId) return false;
     try {
+      const userId = api.userId;
       const { data, error } = await api.client
         .from(CLOUD_TABLE)
         .select('payload')
-        .eq('user_id', api.userId)
+        .eq('user_id', userId)
         .maybeSingle();
-      if (error || !data || !data.payload) { cloudStatus = 'local'; return false; }
-      state = Object.assign(createDefaultState(), data.payload);
+      if (error) { cloudStatus = 'local'; return false; }
+      const sync = readSync();
+      const otherUser = Boolean(sync && sync.userId && sync.userId !== userId);
+      const local = otherUser ? {} : reviewMap(state.dailyReviews);
+      loadedFor = userId;
+      if (!data || !data.payload) {
+        state.dailyReviews = local;
+        cloudStatus = 'local';
+        return Object.keys(local).length ? 'push' : false;
+      }
+      const cloud = reviewMap(data.payload.dailyReviews);
+      const base = sync && !otherUser && sync.base ? reviewMap(sync.base) : null;
+      const merged = mergeReviews(local, cloud, base);
+      state = Object.assign(createDefaultState(), data.payload, { dailyReviews: merged });
+      writeSync(userId, cloud);
       cloudStatus = 'synced';
       saveLocal();
-      return true;
+      return sameReview(merged, cloud) ? true : 'push';
     } catch (_e) {
       return false;
     }
@@ -381,7 +451,9 @@
   }
 
   function resetToDefault() {
+    const keep = reviewMap(state.dailyReviews);
     state = createDefaultState();
+    state.dailyReviews = keep;
     save();
     return state;
   }
@@ -389,6 +461,8 @@
   root.OS2027Data = {
     get state() { return state; },
     get cloudStatus() { return cloudStatus; },
+    get signedIn() { const api = root.KcalApp; return Boolean(api && !api.preview && api.client && api.userId); },
+    mergeReviews,
     ANKI_LEVELS,
     EXAM_SCHEDULE,
     EXISTING_PAGES,
