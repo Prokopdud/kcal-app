@@ -6,6 +6,18 @@
   transition: max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* ipad-menu-fix: .phone se stava containing blockem pro position: fixed,
+   takze vysuvne menu je ukotvene k ramu aplikace (na iPadu odsazeny zaobleny ram),
+   ne k celemu oknu. Jinak Safari na iPadu orizne levou cast menu o ramecek. */
+.phone.os2027-wide {
+  transform: translateZ(0);
+}
+/* Obsah nesmi tvorit vlastni stacking context pod spodni listou (z-index 20),
+   aby otevrene menu a jeho pozadi byly nad ni. */
+.phone.os2027-wide .screens {
+  z-index: auto;
+}
+
 #screen-os2027 {
   /* Vychozi tema: Sklo nad horami (Glassmorphism + mango-oranzova) */
   --os-bg: #081220;
@@ -705,8 +717,10 @@
   z-index: 95;
   background: #0e1624;
   border-right: 1px solid var(--os-border);
-  padding: 18px 14px 100px;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) 14px calc(110px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   transform: translateX(-105%);
   transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
