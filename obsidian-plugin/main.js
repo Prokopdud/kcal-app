@@ -3,6 +3,7 @@
    Do nastavení patří jen veřejný (publishable) klíč, nikdy service-role. */
 const { Plugin, PluginSettingTab, Setting, Notice, requestUrl } = require('obsidian');
 const parse = require('./parse.js');
+const reviewSync = require('./review-sync-plugin.js');
 
 const DEFAULT_SETTINGS = {
   supabaseUrl: 'https://fsbuccsnbwxjxzshfndu.supabase.co',
@@ -21,6 +22,7 @@ module.exports = class ProkopSync extends Plugin {
     this.accessExp = 0;
     this.timers = new Map();
     this.addSettingTab(new ProkopSettingTab(this.app, this));
+    this.reviewSync = reviewSync.install(this, require('obsidian'));
     this.addCommand({
       id: 'sync-fitko',
       name: 'Synchronizovat Fitko',
@@ -210,6 +212,8 @@ class ProkopSettingTab extends PluginSettingTab {
           this.plugin.settings.dailyFolder = value.trim();
           await this.plugin.saveSettings();
         }));
+
+    reviewSync.settings(containerEl, this.plugin, Setting);
 
     new Setting(containerEl)
       .setName('Adresa Supabase')
