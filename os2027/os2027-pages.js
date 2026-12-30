@@ -941,7 +941,6 @@
     inp.accept = 'image/*';
     inp.hidden = true;
     document.body.appendChild(inp);
-    inp.addEventListener('change', () => setTimeout(() => inp.remove(), 0));
     inp.addEventListener('change', async () => {
       const f = inp.files && inp.files[0];
       if (!f) return;
@@ -949,7 +948,8 @@
         const imgId = await S.putImage(f);
         C.updateBlock(doc(), blockId, { imageId: imgId });
         commit();
-      } catch (e) { toast(e.message || 'Obrázek se nepodařilo uložit'); }
+      } catch (e) { toast((e && e.message) || 'Obrázek se nepodařilo uložit'); }
+      finally { inp.remove(); }
     });
     inp.click();
   }

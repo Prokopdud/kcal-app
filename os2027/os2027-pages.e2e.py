@@ -1,9 +1,17 @@
 #  E2E test stranek a databazi. Spusteni: python3 os2027/os2027-pages.e2e.py [baseUrl]
 #    Projde Chromium a WebKit ve velikostech 390x844 a 1180x820. Pouziva jen obecna ukazkova data.
-import sys, os, json, tempfile
+import traceback, sys, os, json, tempfile, zlib, struct, argparse
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].startswith('http') else 'http://localhost:8765/index.html?nahled=1'
+AP = argparse.ArgumentParser()
+AP.add_argument('base', nargs='?')
+AP.add_argument('--engine', action='append')
+AP.add_argument('--size', action='append')
+AP.add_argument('--timeout', type=int, default=30000)
+ARGS = AP.parse_args()
+if ARGS.base and ARGS.base.startswith('http'):
+    BASE = ARGS.base
 SHOTS = os.environ.get('SHOTS_DIR', '')
 results = []
 
@@ -16,6 +24,7 @@ def run(p, engine, w, h):
         b = p.webkit.launch()
     ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=True, is_mobile=(engine != 'webkit' or w < 500), accept_downloads=True)
     pg = ctx.new_page()
+    pg.set_default_timeout(ARGS.timeout)
     pg.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
     steps = []
@@ -24,7 +33,7 @@ def run(p, engine, w, h):
             fn()
             steps.append((label, 'ok'))
         except Exception as e:
-            steps.append((label, 'FAIL ' + str(e).split('\n')[0][:300]))
+            steps.append((label, 'FAIL ' + (' | '.join(x.strip() for x in str(e).split('\n')[:3] if x.strip()) + ' @ ' + ' < '.join(t.strip().replace('\n', ' ') for t in traceback.format_tb(e.__traceback__)[-2:]))[:700]))
             try:
                 pg.screenshot(path=f'/workspace/kcal-stranky-test/fail-{name}-{len(steps)}.png')
             except Exception:
@@ -73,6 +82,17 @@ def run(p, engine, w, h):
 
     state = {}
 
+    def ensure_home():
+        close_sheets()
+        for _ in range(12):
+            if pg.locator('.op-home').count():
+                return
+            if pg.locator('.op-root .op-back').count():
+                pg.locator('.op-root .op-back').first.click()
+                pg.wait_for_timeout(300)
+            else:
+                break
+
     def s_open():
         open_pages()
         settle_no_mutations()
@@ -102,8 +122,12 @@ def run(p, engine, w, h):
         pg.wait_for_timeout(300)
         png = os.path.join(tempfile.gettempdir(), 'op-test.png')
         if not os.path.exists(png):
-            import base64
-            open(png, 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAACnRFT/AAAADUlEQVR42mNkYPhfz0AwgAY/XMMBGKgA2jAAAABQAAAFJ4nGNgYGBgAAAAfgEAAAAASUVORK5CYII='))
+            def chunk(t, d):
+                return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+            w0, h0 = 64, 40
+            raw = b''.join(b'\x00' + bytes([255, 138, 43] * w0) for _ in range(h0))
+            data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w0, h0, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+            open(png, 'wb').write(data)
         pg.locator('input[type=file][accept="image/*"]').last.set_input_files(png)
         pg.wait_for_timeout(700)
         assert pg.locator('.op-image img').count() == 1, 'obrazek se nezobrazil'
@@ -114,6 +138,9 @@ def run(p, engine, w, h):
         cells.nth(1).fill('Hodnota')
         cells.nth(2).fill('Po')
         cells.nth(3).fill('3')
+        pg.click('.op-table-bar >> text=+ Řádek')
+        pg.wait_for_timeout(200)
+        cells = pg.locator('.op-table .op-cell')
         cells.nth(4).fill('Út')
         cells.nth(5).fill('5')
         pg.click('.op-table-bar >> text=+ Řádek')
@@ -223,6 +250,8 @@ def run(p, engine, w, h):
         assert pg.locator('.op-block').count() == n, 'vraceni bloku nefunguje'
         # swipe doleva
         blk = pg.locator('.op-block[data-type="quote"]').first
+        blk.scroll_into_view_if_needed()
+        pg.wait_for_timeout(200)
         bb = blk.bounding_box()
         y = bb['y'] + bb['height'] / 2
         pg.mouse.move(bb['x'] + bb['width'] * 0.7, y)
@@ -291,6 +320,7 @@ def run(p, engine, w, h):
     step('sablony vlastni i pripravene', s_templates)
 
     def s_move_page():
+        ensure_home()
         rows = pg.locator('.op-tree .op-swipe')
         target = pg.locator('.op-tree .op-page-row', has_text='Týdenní plán').first
         target.locator('.op-more').click()
@@ -306,13 +336,17 @@ def run(p, engine, w, h):
         pg.wait_for_timeout(250)
         pg.locator('.op-menu-item', has_text='Poznámky').first.click()
         pg.wait_for_timeout(300)
-        assert pg.locator('.op-tree > .op-list > .op-swipe', has_text='Plán týdne').count() == 0, 'stranka zustala nahore'
-        pg.locator('.op-tree .op-page-row', has_text='Poznámky').first.locator('.op-caret').click()
+        top = pg.evaluate('''() => Array.from(document.querySelectorAll('.op-tree .op-page-row')).filter(r => r.textContent.includes('Plán týdne')).map(r => r.style.getPropertyValue('--depth'))''')
+        assert top and all(d.strip() != '0' for d in top), 'stranka zustala nahore: ' + str(top)
+        for c in pg.locator('.op-tree button.op-caret:not(.open)').all():
+            c.click()
+            pg.wait_for_timeout(200)
         pg.wait_for_timeout(300)
         assert pg.locator('.op-tree .op-page-row', has_text='Plán týdne').count() == 1, 'presunuta stranka neni pod rodicem'
     step('prejmenovani a presun stranky', s_move_page)
 
     def s_delete_page():
+        ensure_home()
         n = pg.locator('.op-tree .op-swipe').count()
         row = pg.locator('.op-tree .op-page-row', has_text='Poznámky').nth(1)
         row.locator('.op-more').click()
@@ -326,6 +360,7 @@ def run(p, engine, w, h):
     step('smazani stranky a vraceni', s_delete_page)
 
     def s_database():
+        ensure_home()
         pg.click('.op-home >> text=+ Databáze')
         pg.wait_for_timeout(400)
         pg.fill('[data-op-key="title"]', 'Úkoly databáze')
@@ -437,6 +472,7 @@ def run(p, engine, w, h):
     step('reload zachova data', s_reload)
 
     def s_backup():
+        ensure_home()
         pg.click('.op-hero .op-more')
         pg.wait_for_timeout(250)
         with pg.expect_download() as dl:
@@ -449,11 +485,19 @@ def run(p, engine, w, h):
     step('export zalohy vcetne obrazku', s_backup)
 
     def s_offline():
+        ensure_home()
         pg.wait_for_timeout(1500)
+        print('offline: before', pg.evaluate('''async () => ({ ctrl: !!navigator.serviceWorker.controller, keys: await caches.keys(), cached: (await caches.open((await caches.keys())[0])).keys().then(k => k.length) })'''), flush=True)
         ctx.set_offline(True)
         try:
-            pg.reload()
+            try:
+                r = pg.reload()
+                print('offline: reload status', r and r.status, flush=True)
+            except Exception as ex:
+                print('offline: reload error', str(ex)[:200], flush=True)
+                raise
             pg.wait_for_timeout(1500)
+            print('offline: after', pg.url, pg.locator('.op-home').count(), pg.locator('.op-root').count(), pg.evaluate('document.body.innerText.slice(0, 120)'), flush=True)
             if pg.locator('.op-home').count() == 0 and pg.locator('.op-page, .op-db').count() == 0:
                 pg.click('[aria-label="Otevřít menu"]')
                 pg.wait_for_timeout(300)
@@ -492,16 +536,20 @@ def run(p, engine, w, h):
             pass
 
     results.append((name, steps, errors))
+    print('==', name, flush=True)
+    for label, st in steps:
+        print('  ', 'OK  ' if st == 'ok' else 'FAIL', label, '' if st == 'ok' else st, flush=True)
+    if errors:
+        print('   CHYBY:', errors[:5], flush=True)
     b.close()
 
 with sync_playwright() as p:
-    for engine in ['chromium', 'webkit']:
-        for w, h in [(390, 844), (1180, 820)]:
+    for engine in (ARGS.engine or ['chromium', 'webkit']):
+        for w, h in [tuple(map(int, x.split('x'))) for x in (ARGS.size or ['390x844', '1180x820'])]:
             run(p, engine, w, h)
 
 failed = 0
 for name, steps, errors in results:
-    print('==', name)
     for label, st in steps:
         print('  ', 'OK  ' if st == 'ok' else 'FAIL', label, '' if st == 'ok' else st)
         if st != 'ok':
