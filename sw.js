@@ -23,7 +23,7 @@ const CORE_ASSETS = [
   './os2027/os2027.js?v=8',
   './os2027/os2027-pages.css?v=1',
   './os2027/os2027-pages-core.js?v=1',
-  './os2027/os2027-pages-store.js?v=1',
+  './os2027/os2027-pages-store.js?v=2',
   './os2027/os2027-pages.js?v=1',
   './icon-192.png',
 ];

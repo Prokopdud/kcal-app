@@ -135,14 +135,25 @@
     }
   }
 
+  // Obrazek se uklada jako { buf: ArrayBuffer, type }, protoze nektere prohlizece (WebKit) neumoznuji
+  // ulozit Blob do IndexedDB. Drivejsi zaznamy ulozeny jako Blob se pri cteni dal podporuji.
+  async function packImage(blob) {
+    return { buf: await blob.arrayBuffer(), type: blob.type || 'image/png' };
+  }
+  function unpackImage(v) {
+    if (!v) return null;
+    if (typeof Blob !== 'undefined' && v instanceof Blob) return v;
+    if (v.buf) return new Blob([v.buf], { type: v.type || 'image/png' });
+    return null;
+  }
   async function putImage(file) {
     const blob = await shrinkImage(file);
     const id = C.newId('im');
-    await idbPut('images', id, blob);
+    await idbPut('images', id, await packImage(blob));
     return id;
   }
   async function getImage(id) {
-    try { return (await idbGet('images', id)) || null; } catch (_e) { return null; }
+    try { return unpackImage(await idbGet('images', id)); } catch (_e) { return null; }
   }
   async function deleteImage(id) { try { await idbDelete('images', id); } catch (_e) {} }
 
@@ -170,7 +181,8 @@
     const images = {};
     const all = await idbAll('images').catch(() => ({}));
     for (const id of usedImageIds(doc)) {
-      const blob = all[id];
+      let blob = all[id];
+      blob = unpackImage(blob);
       if (blob) images[id] = { type: blob.type || 'image/jpeg', data: await blobToData(blob) };
     }
     return C.exportBackup(doc, images);
@@ -180,7 +192,7 @@
     await load();
     const res = C.importBackup(doc, text, mode);
     for (const [id, im] of Object.entries(res.images)) {
-      try { await idbPut('images', id, dataToBlob(im.data, im.type)); } catch (_e) {}
+      try { await idbPut('images', id, await packImage(dataToBlob(im.data, im.type))); } catch (_e) {}
     }
     doc = res.doc;
     await persist();

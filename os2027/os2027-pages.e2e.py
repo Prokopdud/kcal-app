@@ -9,6 +9,8 @@ AP.add_argument('base', nargs='?')
 AP.add_argument('--engine', action='append')
 AP.add_argument('--size', action='append')
 AP.add_argument('--timeout', type=int, default=30000)
+AP.add_argument('--step', action='append', help='spustit jen kroky, jejichz nazev obsahuje tento text (lze opakovat)')
+AP.add_argument('--list', action='store_true', help='vypsat nazvy kroku')
 ARGS = AP.parse_args()
 if ARGS.base and ARGS.base.startswith('http'):
     BASE = ARGS.base
@@ -29,15 +31,22 @@ def run(p, engine, w, h):
     pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
     steps = []
     def step(label, fn):
+        if ARGS.list:
+            print(label, flush=True)
+            return
+        if ARGS.step and not any(x.lower() in label.lower() for x in ARGS.step):
+            return
         try:
             fn()
             steps.append((label, 'ok'))
+            print('   OK  ', label, flush=True)
         except Exception as e:
             steps.append((label, 'FAIL ' + (' | '.join(x.strip() for x in str(e).split('\n')[:3] if x.strip()) + ' @ ' + ' < '.join(t.strip().replace('\n', ' ') for t in traceback.format_tb(e.__traceback__)[-2:]))[:700]))
             try:
                 pg.screenshot(path=f'/workspace/kcal-stranky-test/fail-{name}-{len(steps)}.png')
             except Exception:
                 pass
+            print('   FAIL', label, steps[-1][1], flush=True)
 
     def overflow():
         sw = pg.evaluate('Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)')
@@ -76,9 +85,16 @@ def run(p, engine, w, h):
         pg.wait_for_timeout(250)
 
     def close_sheets():
-        while pg.locator('.op-sheet-back').count():
-            pg.locator('.op-sheet-head button[aria-label="Zavřít"]').last.click()
+        # Sheet, ktery se uz zavira (trida closing), se sam odstrani po animaci; neklikat na nej.
+        for _ in range(10):
+            if pg.locator('.op-sheet-back:not(.closing)').count() == 0:
+                break
+            pg.locator('.op-sheet-back:not(.closing) .op-sheet-head button[aria-label="Zavřít"]').last.click()
             pg.wait_for_timeout(250)
+        for _ in range(20):
+            if pg.locator('.op-sheet-back').count() == 0:
+                break
+            pg.wait_for_timeout(100)
 
     state = {}
 
@@ -191,7 +207,7 @@ def run(p, engine, w, h):
         pg.locator('.op-block').last.locator('textarea').focus()
         pg.evaluate('''() => {
             const dt = new DataTransfer();
-            dt.setData('text/html', '<p>Vloženo <b>tučně</b></p><script>window.__xss=1<\/script><img src=x onerror="window.__xss=2">');
+            dt.setData('text/html', '<p>Vloženo <b>tučně</b></p><script>window.__xss=1</script><img src=x onerror="window.__xss=2">');
             dt.setData('text/plain', 'Vloženo tučně');
             document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
         }''')
@@ -347,16 +363,29 @@ def run(p, engine, w, h):
 
     def s_delete_page():
         ensure_home()
-        n = pg.locator('.op-tree .op-swipe').count()
-        row = pg.locator('.op-tree .op-page-row', has_text='Poznámky').nth(1)
+        # Smaze se rozbalena puvodni stranka "Poznamky" i s jeji podstrankou a presunutym planem, proto se pocet viditelnych radku snizi o 3.
+        titles = lambda: pg.locator('.op-tree .op-page-row .op-page-title:visible').all_inner_texts()
+        before = titles()
+        n = pg.locator('.op-tree .op-swipe:visible').count()
+        cands = pg.locator('.op-tree .op-page-row', has_text='Poznámky')
+        row = None
+        for i in range(cands.count()):
+            if cands.nth(i).locator('.op-caret.open').count() and cands.nth(i).is_visible():
+                row = cands.nth(i)
+                break
+        assert row is not None, 'nenalezena stranka Poznamky s podstrankami'
         row.locator('.op-more').click()
         pg.wait_for_timeout(200)
         pg.click('.op-menu-item.danger:has-text("Smazat")')
         pg.wait_for_timeout(300)
-        assert pg.locator('.op-tree .op-swipe').count() == n - 1
+        after = titles()
+        assert 'Plán týdne' not in after, 'podstranky smazane stranky zustaly videt'
+        assert after.count('Poznámky') == before.count('Poznámky') - 1, f'smazana stranka zustala: {before} -> {after}'
+        assert pg.locator('.op-tree .op-swipe:visible').count() == n - 3, f'cekano o 3 viditelne radky mene: {before} -> {after}'
         pg.click('.op-undo')
         pg.wait_for_timeout(300)
-        assert pg.locator('.op-tree .op-swipe').count() == n
+        assert titles() == before, f'vraceni neobnovilo strom: {before} -> {titles()}'
+        assert pg.locator('.op-tree .op-swipe:visible').count() == n
     step('smazani stranky a vraceni', s_delete_page)
 
     def s_database():
@@ -487,17 +516,10 @@ def run(p, engine, w, h):
     def s_offline():
         ensure_home()
         pg.wait_for_timeout(1500)
-        print('offline: before', pg.evaluate('''async () => ({ ctrl: !!navigator.serviceWorker.controller, keys: await caches.keys(), cached: (await caches.open((await caches.keys())[0])).keys().then(k => k.length) })'''), flush=True)
         ctx.set_offline(True)
         try:
-            try:
-                r = pg.reload()
-                print('offline: reload status', r and r.status, flush=True)
-            except Exception as ex:
-                print('offline: reload error', str(ex)[:200], flush=True)
-                raise
+            pg.reload()
             pg.wait_for_timeout(1500)
-            print('offline: after', pg.url, pg.locator('.op-home').count(), pg.locator('.op-root').count(), pg.evaluate('document.body.innerText.slice(0, 120)'), flush=True)
             if pg.locator('.op-home').count() == 0 and pg.locator('.op-page, .op-db').count() == 0:
                 pg.click('[aria-label="Otevřít menu"]')
                 pg.wait_for_timeout(300)
@@ -536,13 +558,16 @@ def run(p, engine, w, h):
             pass
 
     results.append((name, steps, errors))
-    print('==', name, flush=True)
+    print('==', name, 'hotovo', flush=True)
     for label, st in steps:
-        print('  ', 'OK  ' if st == 'ok' else 'FAIL', label, '' if st == 'ok' else st, flush=True)
+        if st != 'ok':
+            print('   FAIL', label, st, flush=True)
     if errors:
         print('   CHYBY:', errors[:5], flush=True)
     b.close()
 
+if ARGS.list:
+    ARGS.engine, ARGS.size = ['chromium'], ['390x844']
 with sync_playwright() as p:
     for engine in (ARGS.engine or ['chromium', 'webkit']):
         for w, h in [tuple(map(int, x.split('x'))) for x in (ARGS.size or ['390x844', '1180x820'])]:
