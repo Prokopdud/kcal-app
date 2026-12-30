@@ -583,5 +583,11 @@
   setInterval(() => { if (!document.hidden) void load(false); }, 5 * 60000);
   setTimeout(() => { void load(false); }, 1500);
 
-  root.OS2027Link = { render, enhance, beforeRender, draftCreated, suggestions, weights, load };
+  function calendarEvents() {
+    const a = api();
+    if (!a || !S.uid || S.uid !== a.userId) return [];
+    if (!(S.sources.calendar && S.sources.calendar.last_sync_at)) return [];
+    return S.events.slice();
+  }
+  root.OS2027Link = { render, enhance, beforeRender, draftCreated, suggestions, weights, load, calendarEvents };
 })(window);

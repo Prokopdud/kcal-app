@@ -125,15 +125,154 @@
       return `<div class="gm-day ${di === today ? 'today' : ''} ${ui.day === i ? 'sel' : ''}" data-gm-day="${i}"><div class="gm-day-name">${DAYS[i]}</div><div class="gm-day-num">${d.getDate()}</div><div class="gm-day-blocks">${blocks.join('') || '<div class="gm-block empty"></div>'}</div></div>`;
     }).join('')}</div></div>${ui.day != null ? dayDetail(st, ui.day) : ''}${todayPlan(st)}`);
   }
+  /* Datum polozky planu cteme jen pro zobrazeni. Ulozena data se nemeni.
+     Vychozi a rucne importovane polozky maji datum v zavorkach nazvu,
+     udalosti z Google Kalendare ho maji v OS2027Link. */
+  const WEEKDAYS = { po: 1, 'út': 2, ut: 2, st: 3, 'čt': 4, ct: 4, 'pá': 5, pa: 5, so: 6, ne: 0,
+    'pondělí': 1, 'úterý': 2, 'středa': 3, 'čtvrtek': 4, 'pátek': 5, sobota: 6, 'neděle': 0 };
+  function makeDay(y, m, d) {
+    const dt = new Date(y, m - 1, d, 12);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    return dt;
+  }
+  function parsePlanDate(value, now) {
+    const s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+    const rel = { dnes: 0, 'zítra': 1, zitra: 1, 'pozítří': 2, pozitri: 2, 'včera': -1, vcera: -1 };
+    const low = s.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(rel, low)) {
+      return iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + rel[low], 12));
+    }
+    let m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i);
+    if (m) {
+      const dt = makeDay(Number(m[1]), Number(m[2]), Number(m[3]));
+      if (!dt) return null;
+      if (m[6]) {
+        const at = new Date(s.replace(' ', 'T'));
+        if (!Number.isNaN(at.getTime())) return iso(at);
+      }
+      return iso(dt);
+    }
+    m = s.match(/^(?:([A-Za-zÀ-ž]+)[\s,]+)?(\d{1,2})\s*\.\s*(\d{1,2})\s*(?:\.\s*(\d{4})?|\s+(\d{4}))$/);
+    if (!m) return null;
+    let wd = null;
+    if (m[1]) {
+      const k = m[1].toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(WEEKDAYS, k)) return null;
+      wd = WEEKDAYS[k];
+    }
+    const d = Number(m[2]), mo = Number(m[3]);
+    const year = m[4] || m[5];
+    if (year) {
+      const dt = makeDay(Number(year), mo, d);
+      return dt ? iso(dt) : null;
+    }
+    const nearest = (matchWeekday) => {
+      let best = null, bestDist = Infinity;
+      const range = matchWeekday ? 12 : 4;
+      for (let y = now.getFullYear() - range; y <= now.getFullYear() + range; y++) {
+        const dt = makeDay(y, mo, d);
+        if (!dt || (matchWeekday && dt.getDay() !== wd)) continue;
+        const dist = Math.abs(Math.round((dt - today) / 86400000));
+        if (dist < bestDist || (dist === bestDist && dt > today)) { best = dt; bestDist = dist; }
+      }
+      return best;
+    };
+    const best = (wd != null && nearest(true)) || nearest(false);
+    return best ? iso(best) : null;
+  }
+
+  function calendarEvents() {
+    try {
+      const l = root.OS2027Link;
+      return l && typeof l.calendarEvents === 'function' ? (l.calendarEvents() || []) : [];
+    } catch (_e) { return []; }
+  }
+
+  function planDate(p, now, events) {
+    for (const key of ['date', 'day', 'datum', 'dueDate']) {
+      if (p[key] != null && String(p[key]).trim() !== '') {
+        return { explicit: true, date: parsePlanDate(p[key], now) };
+      }
+    }
+    const id = String(p.id == null ? '' : p.id);
+    const core = root.OS2027LinkCore;
+    if (id.startsWith('cal-') && core && core.hash) {
+      const ev = (events || []).find((e) => 'cal-' + core.hash(e.uid) === id);
+      if (ev && ev.day) return { explicit: true, date: parsePlanDate(ev.day, now) };
+    }
+    const title = String(p.title == null ? '' : p.title);
+    const parts = title.match(/\(([^()]*)\)/g) || [];
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const date = parsePlanDate(parts[i].slice(1, -1), now);
+      if (date) return { explicit: true, date };
+    }
+    for (const value of [p.time, p.duration]) {
+      const date = parsePlanDate(value, now);
+      if (date) return { explicit: true, date };
+    }
+    const tail = title.match(/(?:^|[\s·,])(\d{4}-\d{2}-\d{2})\s*$/);
+    if (tail) {
+      const date = parsePlanDate(tail[1], now);
+      if (date) return { explicit: true, date };
+    }
+    return { explicit: false, date: null };
+  }
+
+  function splitPlan(st, now) {
+    now = now || new Date();
+    const today = iso(now);
+    const events = calendarEvents();
+    const result = { today: [], upcoming: [], other: [] };
+    const planner = st.planner || [];
+    planner.forEach((p) => {
+      const when = planDate(p, now, events);
+      const entry = { p, date: when.date };
+      if (!when.explicit || when.date === today) result.today.push(entry);
+      else if (when.date && when.date > today) result.upcoming.push(entry);
+      else result.other.push(entry);
+    });
+    const core = root.OS2027LinkCore;
+    if (core && core.hash) {
+      const dismissed = (st.link && st.link.dismissed) || {};
+      events.forEach((e) => {
+        const date = parsePlanDate(e.day, now);
+        const id = 'cal-' + core.hash(e.uid);
+        if (!date || date <= today || dismissed[id] || planner.some((p) => p.id === id)) return;
+        result.upcoming.push({ p: { id, title: e.title, time: e.time || '', duration: 'Google Kalendář' }, date });
+      });
+    }
+    result.upcoming.sort((a, b) => (a.date + ' ' + (a.p.time || '')).localeCompare(b.date + ' ' + (b.p.time || '')));
+    return result;
+  }
+
   function todayPlan(st) {
     const planner = st.planner || [];
-    if (!planner.length) return '';
+    const plan = splitPlan(st);
+    if (!planner.length && !plan.upcoming.length) return '';
     const e = st.energy == null ? 65 : st.energy;
-    const rows = planner.map((p) => {
+    const row = ({ p, date }, upcoming) => {
       const done = (st.donePlanner || []).includes(p.id);
-      return `<div class="gm-row ${done ? 'done' : ''}"><span class="os-circle">${done ? '✓' : ''}</span><span class="gm-row-title">${p.time ? esc(p.time) + ' · ' : ''}${esc(p.title)}</span><span class="gm-row-tail"><em>${esc(p.duration || '')}</em></span></div>`;
-    }).join('');
-    return `<div style="margin-top:12px"><div class="gm-panel-head"><span class="gm-ico">◷</span><h3>DNEŠNÍ PLÁN</h3><span class="gm-right">energie ${e} %</span></div><div class="gm-list">${rows}</div><button type="button" class="gm-back" style="margin-top:10px" data-os-sec="dnes">Otevřít plán dne ›</button></div>`;
+      let label = '';
+      if (upcoming && date) {
+        const a = date.split('-').map(Number);
+        const dt = new Date(a[0], a[1] - 1, a[2], 12);
+        label = DAYS[(dt.getDay() + 6) % 7] + ' ' + a[2] + '. ' + a[1] + '.';
+        const title = String(p.title == null ? '' : p.title);
+        if (title.includes('(' + label + ')') || title.includes('(' + date + ')')) label = '';
+      }
+      const prefix = [label, p.time].filter(Boolean).map(esc).join(' · ');
+      return `<div class="gm-row ${done ? 'done' : ''}"><span class="os-circle">${done ? '✓' : ''}</span><span class="gm-row-title">${prefix ? prefix + ' · ' : ''}${esc(p.title)}</span><span class="gm-row-tail"><em>${esc(p.duration || '')}</em></span></div>`;
+    };
+    const rows = plan.today.map((x) => row(x, false)).join('') || '<p class="os-meta">Na dnešek tu nic naplánovaného není.</p>';
+    let upcoming = '';
+    if (plan.upcoming.length) {
+      const first = plan.upcoming.slice(0, 5);
+      const rest = plan.upcoming.slice(5);
+      upcoming = `<div class="gm-upcoming"><div class="gm-panel-head"><span class="gm-ico">→</span><h3>NADCHÁZEJÍCÍ</h3></div><div class="gm-list">${first.map((x) => row(x, true)).join('')}</div>${rest.length ? `<details class="gm-more-plan"><summary>Další nadcházející (${rest.length})</summary><div class="gm-list">${rest.map((x) => row(x, true)).join('')}</div></details>` : ''}</div>`;
+    }
+    return `<div class="gm-plan" style="margin-top:12px"><div class="gm-panel-head"><span class="gm-ico">◷</span><h3>DNEŠNÍ PLÁN</h3><span class="gm-right">energie ${e} %</span></div><div class="gm-list" data-gm-plan="today">${rows}</div>${upcoming}<button type="button" class="gm-back" style="margin-top:10px" data-os-sec="dnes">Otevřít plán dne ›</button></div>`;
   }
 
   function dayDetail(st, i) {
@@ -297,7 +436,7 @@
   /* ---------- Prehled (Sklo s Mission) ---------- */
   function overviewChips(st) {
     const areas = st.areas || [];
-    return `<div class="gm-chips" role="tablist" aria-label="Oblasti"><button type="button" class="gm-chip active" data-gm-tab="prehled">Přehled</button>${areas.map((a) => `<button type="button" class="gm-chip" data-gm-area-jump="${esc(a.id)}">${esc(a.shortLabel || a.label)}</button>`).join('')}</div>`;
+    return `<div class="gm-chips" role="tablist" aria-label="Oblasti"><button type="button" class="gm-chip active" data-gm-tab="prehled" aria-label="Všechny oblasti">Vše</button>${areas.map((a) => `<button type="button" class="gm-chip" data-gm-area-jump="${esc(a.id)}">${esc(a.shortLabel || a.label)}</button>`).join('')}</div>`;
   }
 
   function renderLook(st, score) {
@@ -350,5 +489,5 @@
     bind(screen);
   }
 
-  root.OS2027Look = { renderLook, enhance, ui };
+  root.OS2027Look = { renderLook, enhance, ui, splitPlan, parsePlanDate };
 })(window);

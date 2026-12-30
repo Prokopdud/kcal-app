@@ -427,3 +427,99 @@
   #screen-os2027 .os-top-center > :first-child { display: none; }
   #screen-os2027 .os-top-title { font-size: 14px; }
 }
+
+
+/* ---------- Omezeni sirky karet a zarovnani konce stranky ---------- */
+#screen-os2027 .gm-head,
+#screen-os2027 .gm-chips,
+#screen-os2027 .gm-seg,
+#screen-os2027 .gm-stack,
+#screen-os2027 .os-wrap > [class] { min-width: 0; max-width: 100%; }
+#screen-os2027 .gm-stack,
+#screen-os2027 .gm-list,
+#screen-os2027 .gm-areas,
+#screen-os2027 .gm-day-blocks { grid-template-columns: minmax(0, 1fr); }
+#screen-os2027 .gm-stack > *,
+#screen-os2027 .gm-list > *,
+#screen-os2027 .gm-areas > * { min-width: 0; }
+#screen-os2027 .gm-week-scroll {
+  width: calc(100% + 8px);
+  max-width: calc(100% + 8px);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#screen-os2027 .gm-panel-head { flex-wrap: wrap; row-gap: 4px; }
+#screen-os2027 .gm-panel-head h3 { min-width: 0; overflow-wrap: anywhere; }
+#screen-os2027 .gm-row-title,
+#screen-os2027 .gm-goal,
+#screen-os2027 .gm-stat,
+#screen-os2027 .gm-daydetail,
+#screen-os2027 .gm-area-hero { overflow-wrap: anywhere; }
+#screen-os2027 .gm-row-tail { flex-shrink: 0; max-width: 35%; text-align: right; overflow-wrap: anywhere; }
+#screen-os2027 .gm-row .os-circle { flex-shrink: 0; }
+#screen-os2027 .gm-row .gm-row-tail:empty,
+#screen-os2027 .gm-row .gm-row-tail:has(> em:only-child:empty) { display: none; }
+.gm-upcoming { margin-top: 18px; }
+.gm-more-plan { margin-top: 10px; }
+.gm-more-plan summary { cursor: pointer; padding: 8px 0; color: var(--os-muted); font-size: 13px; font-weight: 700; }
+#screen-os2027 .os-blocks-bento,
+#screen-os2027 .os-stack { min-width: 0; max-width: 100%; }
+#screen-os2027 [data-oe-block] { min-width: 0; }
+@media (max-width: 679px) {
+  #screen-os2027 .os-dnes-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 680px) {
+  #screen-os2027 .os-dnes-grid { grid-template-columns: 230px minmax(0, 1fr); }
+  #screen-os2027[data-gm-tab="dnes"] .os-dnes-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@media (min-width: 820px) {
+  #screen-os2027 .gm-areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+#screen-os2027 .gm-tabs { flex-shrink: 0; }
+#screen-os2027 .gm-tab { min-width: 0; }
+@media (max-width: 560px) {
+  #screen-os2027 .gm-week {
+    grid-template-columns: repeat(7, calc((100% - 12px) / 3));
+  }
+  #screen-os2027 .gm-tabs { gap: 2px; padding: 5px; }
+  #screen-os2027 .gm-tab { padding-left: 3px; padding-right: 3px; }
+  #screen-os2027 .gm-chip { flex: 0 0 auto; }
+}
+@media (min-width: 561px) {
+  #screen-os2027 .gm-chip { flex: 0 0 auto; }
+}
+
+/* Oblasti: dlouhe nazvy se zalomi, grafy zustanou uvnitr karty */
+#screen-os2027 .gm-area-txt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+#screen-os2027 .gm-area > .gm-spark,
+#screen-os2027 .gm-area > .gm-photos { flex: 0 0 auto; margin-right: 2px; }
+#screen-os2027 .gm-gap span {
+  width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+@media (max-width: 480px) {
+  #screen-os2027 .gm-area { padding: 16px; gap: 10px; }
+  #screen-os2027 .gm-area-txt strong { font-size: 25px; line-height: 1.12; }
+  #screen-os2027 .gm-area > .gm-spark { width: 94px; height: 48px; }
+  #screen-os2027 .gm-area > .gm-photos { width: 90px; }
+  #screen-os2027 .gm-gaps {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 10px;
+  }
+}
+#screen-os2027.os-theme-paper .gm-spark polyline { stroke: #403b62; }
+#screen-os2027.os-theme-paper .gm-area-hero { color: #1c1917; }
+
+/* Dlouha slova v nazvech i ve stavajicich blocich */
+#screen-os2027 [data-oe-block] .os-card-head,
+#screen-os2027 [data-oe-block] .os-h2 { min-width: 0; overflow-wrap: anywhere; }
