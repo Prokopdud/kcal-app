@@ -1956,6 +1956,7 @@
     bindEvents(el);
     if (root.OS2027Edit) root.OS2027Edit.enhance(el, ui);
     if (root.OS2027Link) root.OS2027Link.enhance(el, ui);
+    if (root.OS2027Pages) root.OS2027Pages.enhance(el, ui);
     if (scroller) scroller.scrollTop = prevScroll;
     if (prevScore !== score) animateScoreNumber(prevScore, score);
   }
