@@ -1419,7 +1419,7 @@
             </div>
             <div class="os-row" style="justify-content:space-between;gap:10px">
               <div class="os-row" style="gap:6px">
-                <span class="os-badge">Spánek: ${fmtCzechDecimal(st.sleepHours || 7.5)} h (${sleepDebt.debtHours >= 0 ? '+' : ''}${fmtCzechDecimal(sleepDebt.debtHours)} h)</span>
+                <span class="os-badge">Spánek: ${fmtCzechDecimal(st.sleepHours || 7.5)} h (dluh 7 dní ${sleepDebt.debtHours >= 0 ? '+' : ''}${fmtCzechDecimal(sleepDebt.debtHours)} h)</span>
                 <span class="os-badge">Top 3: ${st.top3.filter((x) => x.done).length}/${st.top3.length}</span>
                 <span class="os-badge">${hasGymWorkoutToday(st) ? 'Trénink zapsán' : 'Plán: Fitko / běh'}</span>
               </div>
@@ -1709,6 +1709,7 @@
     const containerCls = st.layout === 'bento' ? 'os-blocks-bento' : 'os-stack';
     return `
       ${renderEditStudioPanel(st)}
+      ${root.OS2027Look ? root.OS2027Look.renderLook(st, score) : ''}
       <div class="${containerCls}">${blocksHtml}</div>
     `;
   }
@@ -1955,6 +1956,7 @@
 
     bindEvents(el);
     if (root.OS2027Edit) root.OS2027Edit.enhance(el, ui);
+    if (root.OS2027Look) root.OS2027Look.enhance(el, ui);
     if (root.OS2027Link) root.OS2027Link.enhance(el, ui);
     if (scroller) scroller.scrollTop = prevScroll;
     if (prevScore !== score) animateScoreNumber(prevScore, score);
