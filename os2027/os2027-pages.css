@@ -64,7 +64,7 @@
 
 .op-list { display: flex; flex-direction: column; gap: 6px; }
 .op-swipe { position: relative; border-radius: 16px; overflow: hidden; }
-.op-actions-layer { position: absolute; inset: 0; display: flex; justify-content: flex-end; align-items: stretch; background: #d9414e; border-radius: inherit; }
+.op-actions-layer { position: absolute; inset: 0; visibility: hidden; display: flex; justify-content: flex-end; align-items: stretch; background: #d9414e; border-radius: inherit; }
 .op-act { border: 0; min-width: 88px; padding: 0 14px; color: #fff; font-weight: 800; font-size: 15px; background: transparent; cursor: pointer; }
 .op-front {
   position: relative; display: flex; align-items: center; gap: 2px; min-height: 48px;
@@ -308,3 +308,8 @@
   .op-root, .op-sheet, .op-sheet-back, .op-toast, .op-db-body { animation: none !important; }
   .op-front { transition: none; }
 }
+
+/* Tlacitko Smazat je videt jen pri tahu nebo otevrenem radku */
+.op-swipe.open .op-actions-layer, .op-swipe.gone .op-actions-layer, .op-swipe:has(.op-front.dragging) .op-actions-layer { visibility: visible; }
+.op-block .op-front { background: var(--os-bg); }
+@supports (background: color-mix(in srgb, red, blue)) { .op-block .op-front { background: color-mix(in srgb, var(--os-bg) 82%, transparent); } }

@@ -72,7 +72,7 @@
     const b = document.querySelector('#screen-os2027 [data-os-action="close-drawer"]');
     if (b && document.querySelector('#screen-os2027 .os-drawer.open')) b.click();
     else if (root.OS2027 && root.OS2027.render) root.OS2027.render();
-    schedule();
+    enhance();
   }
 
   function commit() { void S.save(); paint(); }
@@ -240,7 +240,7 @@
     if (rootEl.hidden) rootEl.hidden = false;
     if (rootEl.parentNode !== wrap || wrap.lastElementChild !== rootEl) wrap.appendChild(rootEl);
     const title = wrap.querySelector('.os-top-title');
-    if (title) title.textContent = 'Stránky';
+    if (title && title.textContent !== 'Stránky') title.textContent = 'Stránky';
     if (rootEl.dataset.opPainted !== paintKey()) paint();
   }
 
@@ -259,18 +259,9 @@
     if (b && ui.open && b.dataset.nav !== 'prehled') { ui.open = false; saveUi(); }
   }, true);
 
-  // os2027.js vola svuj vnitrni render primo, proto se obsah doplnuje po kazde zmene DOM obrazovky
-  let scheduled = false;
-  function schedule() {
-    if (scheduled) return;
-    scheduled = true;
-    Promise.resolve().then(() => { scheduled = false; try { afterRender(); } catch (e) { console.error(e); } });
-  }
-  function install() {
-    const scr = document.getElementById('screen-os2027');
-    if (!scr || scr.__opObserved) return;
-    scr.__opObserved = true;
-    new MutationObserver(schedule).observe(scr, { childList: true, subtree: true });
+  // Volano z render() v os2027.js po kazdem vykresleni obrazovky (zadny MutationObserver, aby nevznikla smycka)
+  function enhance() {
+    try { afterRender(); } catch (e) { console.error(e); }
   }
 
   /* ---------- Vykresleni ---------- */
@@ -608,6 +599,8 @@
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'application/json,.json';
+    inp.hidden = true;
+    document.body.appendChild(inp);
     inp.addEventListener('change', async () => {
       const f = inp.files && inp.files[0];
       if (!f) return;
@@ -946,6 +939,9 @@
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    inp.hidden = true;
+    document.body.appendChild(inp);
+    inp.addEventListener('change', () => setTimeout(() => inp.remove(), 0));
     inp.addEventListener('change', async () => {
       const f = inp.files && inp.files[0];
       if (!f) return;
@@ -1732,13 +1728,12 @@
   }
 
   /* ---------- Start ---------- */
-  install();
   S.load().then(() => {
     ready = true;
     ui.stack = ui.stack.filter((x) => { const p = C.getPage(doc(), x); return p && C.isVisible(doc(), p); });
-    schedule();
+    enhance();
   });
   document.addEventListener('kcal-data', () => { if (ui.open) fillLive(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void S.flush(); });
-  root.OS2027Pages = { open: openHome, openPage, get doc() { return doc(); } };
+  root.OS2027Pages = { enhance, open: openHome, openPage, get doc() { return doc(); } };
 })(window);
